@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1795144570647,
+      "tag": "0000_visits",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795183758301,
+      "tag": "0001_booth_books",
+      "breakpoints": true
+    }
+  ]
+}
