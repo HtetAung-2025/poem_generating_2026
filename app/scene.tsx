@@ -35,27 +35,38 @@ export function Reading({ story, visit, stage, final = false, revealScope, encou
     const last = previous.current;
     previous.current = { code: visit.code, encounters: encounterCount };
     const firstView = !last || last.code !== visit.code;
-    const openingKey = `kakushin:opening:${revealScope}:${visit.code}`;
-    const opening = firstView && encounterCount === 0 && isLatest && !sessionStorage.getItem(openingKey);
-    if (opening) sessionStorage.setItem(openingKey, "1");
+    const openingKey = `kakushin:opening:visitor:${visit.code}`;
+    const opening = firstView && isLatest && (
+      revealScope === "booth" ||
+      (encounterCount === 0 && !sessionStorage.getItem(openingKey))
+    );
+    if (opening && revealScope === "visitor") sessionStorage.setItem(openingKey, "1");
     const newEncounter = !firstView && encounterCount > last.encounters && isLatest;
     if (!opening && !newEncounter) return;
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const container = scroll.current;
-    const paragraph = container?.querySelector<HTMLParagraphElement>(".reading-body p:last-child");
     if (newEncounter && container) {
       container.scrollTo({ left: -container.scrollWidth, behavior: reducedMotion ? "instant" : "smooth" });
     }
     if (reducedMotion) return;
-    paragraph?.animate([
-      { opacity: 0.35, transform: "translateY(12px)", filter: "blur(2px)" },
+    const paragraphs = container?.querySelectorAll<HTMLParagraphElement>(".reading-body p");
+    const revealText = (element: HTMLElement, delay = 0) => element.animate([
+      { opacity: 0.2, transform: "translateY(16px)", filter: "blur(3px)" },
       { opacity: 1, transform: "translateY(0)", filter: "blur(0)" }
-    ], { duration: 1400, easing: "ease-out" });
-    if (opening) cover.current?.animate([
-      { opacity: 0.6, transform: "scale(1.035)" },
-      { opacity: 1, transform: "scale(1)" }
-    ], { duration: 1700, easing: "ease-out" });
+    ], { duration: 1400, delay, easing: "ease-out", fill: "backwards" });
+    if (opening) {
+      cover.current?.animate([
+        { opacity: 0.6, transform: "scale(1.035)" },
+        { opacity: 1, transform: "scale(1)" }
+      ], { duration: 1700, easing: "ease-out" });
+      const title = container?.querySelector<HTMLElement>(".reading-body h2");
+      if (title) revealText(title);
+      paragraphs?.forEach((paragraph, index) => revealText(paragraph, Math.min(250 + index * 180, 1000)));
+    } else {
+      const paragraph = paragraphs?.item(paragraphs.length - 1);
+      if (paragraph) revealText(paragraph);
+    }
   }, [visit.code, story.body, revealScope, encounterCount, isLatest]);
 
   return <article className={`reading reading-${story.accent}`} data-genre={visit.genreId ?? undefined}
