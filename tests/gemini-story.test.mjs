@@ -49,6 +49,13 @@ test("a completed story requires all four stages and renders them in story order
     const schema = request.generationConfig.responseSchema;
     assert.deepEqual(schema.properties.sections.required, ["ki", "sho", "ten", "ketsu"]);
     assert.ok(request.contents[0].parts[0].text.includes(finalInput.draft));
+    const prompt = request.contents[0].parts[0].text;
+    assert.match(prompt, /起・導入.*Saved opening/u);
+    assert.match(prompt, /承・展開.*Current novel/u);
+    assert.match(prompt, /転・転換.*意外だが納得できる/u);
+    assert.match(prompt, /結・結末.*自分で選ぶ具体的な行動/u);
+    assert.match(prompt, /感動（kandō）/u);
+    assert.match(prompt, /高校生が一度読んで理解できる/u);
   });
   const story = await generateGeminiStory(finalInput);
   assert.equal(story.title, "明日の空欄");
@@ -113,6 +120,27 @@ test("opening and encounter stages retain their sentence response contract and c
     const result = await generateGeminiStory({ ...finalInput, stage, model: "custom-model" });
     assert.equal(result.text, sections[stage === "opening" ? "ki" : "sho"]);
   }
+});
+
+test("new openings are not constrained by an unseen template and encounters use the actual draft", async (t) => {
+  const template = "まだ読んでいない定型の書き出し。";
+  mockGemini(t, { title: "明日の空欄", text: sections.ki }, (_url, request) => {
+    const prompt = request.contents[0].parts[0].text;
+    assert.ok(!prompt.includes(template));
+    assert.ok(!prompt.includes("Saved opening:"));
+  });
+  await generateGeminiStory({ ...finalInput, stage: "opening", opening: template, draft: "" });
+
+  mockGemini(t, { text: sections.sho }, (_url, request) => {
+    const prompt = request.contents[0].parts[0].text;
+    assert.ok(!prompt.includes(template));
+    assert.ok(prompt.includes(`Current novel: ${finalInput.draft}`));
+    assert.ok(prompt.includes("Student name: 三浦灯"));
+  });
+  await generateGeminiStory({
+    ...finalInput, stage: "encounter", opening: template,
+    student: { name: "三浦 灯", source: { motif: "消えかけた看板" } }
+  });
 });
 
 test("provider failures remain typed so the caller can use its fallback", async (t) => {

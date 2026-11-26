@@ -100,6 +100,8 @@ Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in `.dev.vars`. The default m
 
 New Gemini completions keep the opening the visitor actually read and use their accumulated draft as context. The final response must contain four prose paragraphs: 起 (setup and personal stakes), 承 (encounters and development), 転 (a seeded discovery that changes the meaning of an earlier detail), and 結 (a chosen action that resolves the emotional arc). Prompts aim for 感動 through concrete gestures, changed understanding, and a returning motif rather than sudden tragedy or an explained moral. The final manuscript remains 140–300 characters, including punctuation and excluding whitespace/title; the template fallback also separates these four stages. Existing completed novels are unchanged. Narrative and emotional quality still need human review of new generations.
 
+For Vercel, add `GEMINI_API_KEY` as a secret environment variable for Production and redeploy. Without it, or if Gemini fails or returns invalid text, the app uses the rule-based fallback instead of the Gemini prompt. The revised prompt applies to newly generated stories; previously completed novels are not rewritten.
+
 Never expose the Gemini API key in browser code or in `NEXT_PUBLIC_*` variables.
 
 ## Optional story illustrations
