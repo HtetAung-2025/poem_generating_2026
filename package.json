@@ -17,7 +17,7 @@
   "scripts": {
     "install:ci": "node scripts/install-ci.mjs",
     "dev": "node --import ./scripts/sites-env.mjs scripts/run-local.mjs dev",
-    "build": "node scripts/run-framework.mjs build",
+    "build": "next build",
     "build:cloudflare": "node scripts/cloudflare.mjs build",
     "deploy:cloudflare": "node scripts/cloudflare.mjs deploy",
     "deploy:cloudflare:dry-run": "node scripts/cloudflare.mjs dry-run",

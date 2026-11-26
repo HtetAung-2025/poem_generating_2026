@@ -16,6 +16,29 @@ You can also open Terminal in the extracted folder and run `bash Start.command`.
 
 This copy starts with an empty local bookshelf. Novels and generated videos are stored on this Mac under `.wrangler/state` in the project folder. Keep that directory to retain them across restarts. The server listens on this Mac and lets you try the full novel flow in one browser. A phone needs a shared HTTPS deployment to use its own camera and reach the same app.
 
+## Deploy the website to Vercel
+
+The Vercel deployment runs the Next.js application in Node.js and uses Supabase for persistent visit data and saved media. Cloudflare D1 and R2 bindings are available only in the Cloudflare deployment, so both Supabase settings below are required for the Vercel visitor flow.
+
+Import `HtetAung-2025/Novel-for-Mac` as a Vercel project and use the repository root with the **Next.js** framework preset. The repository's [`vercel.json`](vercel.json) installs the locked dependencies with `npm ci` and builds with `npm run build`.
+
+Add these server-side environment variables in **Vercel → Project Settings → Environment Variables** before deploying:
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `SUPABASE_URL` | Yes | Supabase project URL |
+| `SUPABASE_SECRET_KEY` | Yes | Server-side Supabase secret key |
+| `GEMINI_API_KEY` | No | Gemini story generation; templates are the fallback |
+| `GEMINI_MODEL` | No | Gemini model override |
+| `STUDENT_ADMIN_PASSWORD` | For admin use | At least 16 characters |
+| `REMOTION_WORKER_SECRET` | For video rendering | Secret shared with the separate Mac renderer |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | For illustrations | Workers AI credentials |
+| `AGNES_API_KEY` | For Agnes video | Agnes API credential |
+
+Never add `NEXT_PUBLIC_` to server credentials. Apply the migrations in `supabase/migrations/` and configure the existing public genre bucket and private media buckets in the same Supabase project. The optional integrations remain disabled when their variables are absent.
+
+After deployment, verify `/api/genres` and `/api/students`, then create and finish a test visit. Remotion cannot render inside Vercel's request functions; run the Mac worker separately with `NOVEL_API_URL` pointing to the Vercel URL and the same `REMOTION_WORKER_SECRET`.
+
 ## Deploy the website to Cloudflare Workers
 
 The production website uses Supabase for its database and saved media. The Mac Remotion renderer remains a separate process. Use a **Worker** connected to the GitHub repository; the local `wrangler.local.json` is not a production deployment configuration.
