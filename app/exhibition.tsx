@@ -207,7 +207,9 @@ function Visitor({ incomingStudent }: { incomingStudent: string }) {
         </select>
       </label>}
       <div className="visit-grid">
-        <Reading story={previous?.story ?? visit.story} visit={visit} stage={draftLabel(draftNumber)}/>
+        <Reading story={previous?.story ?? visit.story} visit={visit} stage={draftLabel(draftNumber)}
+          revealScope="visitor" encounterCount={visit.encounters.length}
+          isLatest={draftNumber === visit.encounters.length + 1}/>
         <aside className="visit-sidebar">
           <div className="visit-card">
             <div className="side-heading"><Icon name="id" size={19}/><h2>あなたのID</h2></div>
@@ -317,7 +319,8 @@ function Booth({ incomingCode }: { incomingCode: string }) {
         {controls}
       </header>
       {error && <p className="feedback" role="alert">{error}</p>}
-      <Reading story={visit.story} visit={visit} stage={draftLabel(visit.encounters.length + 1)}/>
+      <Reading story={visit.story} visit={visit} stage={draftLabel(visit.encounters.length + 1)}
+        revealScope="booth" encounterCount={visit.encounters.length}/>
     </FirstStory> : <>
       <div className="shelf-toolbar">
         <button className="button button-primary" type="button" onClick={() => { setError(""); setDialog(true); }} disabled={busy}>

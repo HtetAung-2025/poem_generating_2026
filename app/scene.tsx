@@ -20,23 +20,56 @@ function prose(paragraph: string) {
   );
 }
 
-export function Reading({ story, visit, stage, final = false }: {
+export function Reading({ story, visit, stage, final = false, revealScope, encounterCount, isLatest = true }: {
   story: Story; visit: Pick<Visit, "code" | "genre" | "genreId" | "imageUrl">; stage: string; final?: boolean;
+  revealScope?: "visitor" | "booth"; encounterCount?: number; isLatest?: boolean;
 }) {
   const genres = useGenres();
   const genre = visit.genreId ? genres?.[visit.genreId] : undefined;
+  const scroll = useRef<HTMLDivElement>(null);
+  const cover = useRef<HTMLDivElement>(null);
+  const previous = useRef<{ code: string; encounters: number } | null>(null);
+
+  useEffect(() => {
+    if (!revealScope || encounterCount === undefined) return;
+    const last = previous.current;
+    previous.current = { code: visit.code, encounters: encounterCount };
+    const firstView = !last || last.code !== visit.code;
+    const openingKey = `kakushin:opening:${revealScope}:${visit.code}`;
+    const opening = firstView && encounterCount === 0 && isLatest && !sessionStorage.getItem(openingKey);
+    if (opening) sessionStorage.setItem(openingKey, "1");
+    const newEncounter = !firstView && encounterCount > last.encounters && isLatest;
+    if (!opening && !newEncounter) return;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const container = scroll.current;
+    const paragraph = container?.querySelector<HTMLParagraphElement>(".reading-body p:last-child");
+    if (newEncounter && container) {
+      container.scrollTo({ left: -container.scrollWidth, behavior: reducedMotion ? "instant" : "smooth" });
+    }
+    if (reducedMotion) return;
+    paragraph?.animate([
+      { opacity: 0.35, transform: "translateY(12px)", filter: "blur(2px)" },
+      { opacity: 1, transform: "translateY(0)", filter: "blur(0)" }
+    ], { duration: 1400, easing: "ease-out" });
+    if (opening) cover.current?.animate([
+      { opacity: 0.6, transform: "scale(1.035)" },
+      { opacity: 1, transform: "scale(1)" }
+    ], { duration: 1700, easing: "ease-out" });
+  }, [visit.code, story.body, revealScope, encounterCount, isLatest]);
+
   return <article className={`reading reading-${story.accent}`} data-genre={visit.genreId ?? undefined}
     style={genreArtworkStyle(visit.genreId, visit.code, genre?.backgrounds)}
     aria-label={final ? "完成した小説" : "書きかけの小説"}>
     <header className="reading-header">
-      <div className="reading-art" aria-hidden="true">
+      <div ref={cover} className="reading-art" aria-hidden="true">
         {visit.imageUrl && <Image className="reading-art-generated" src={visit.imageUrl} alt="" fill
           sizes="(max-width: 720px) 100vw, 734px" unoptimized/>}
         <div className="reading-cover-title"><p className="vertical-type">{story.title}</p></div>
       </div>
       <div className="reading-meta"><Icon name="spark" size={17}/><span>{stage}</span><span className="reading-divider"/><span>{genre?.label ?? visit.genre}</span></div>
     </header>
-    <div className="vertical-scroll reading-scroll" tabIndex={0} aria-label="縦書きの小説を横にスクロールして読む" key={story.body}>
+    <div ref={scroll} className="vertical-scroll reading-scroll" tabIndex={0} aria-label="縦書きの小説を横にスクロールして読む">
       <div className="reading-body vertical-type">
         <h2>{story.title}</h2>
         <div>{story.body.split("\n\n").map((part, index) => <p key={index}>{prose(part)}</p>)}</div>
