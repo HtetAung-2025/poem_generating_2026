@@ -16,6 +16,44 @@ You can also open Terminal in the extracted folder and run `bash Start.command`.
 
 This copy starts with an empty local bookshelf. Novels and generated videos are stored on this Mac under `.wrangler/state` in the project folder. Keep that directory to retain them across restarts. The server listens on this Mac and lets you try the full novel flow in one browser. A phone needs a shared HTTPS deployment to use its own camera and reach the same app.
 
+## Deploy the website to Cloudflare Workers
+
+The production website uses Supabase for its database and saved media. The Mac Remotion renderer remains a separate process. Use a **Worker** connected to the GitHub repository; the local `wrangler.local.json` is not a production deployment configuration.
+
+Commit and push the production configuration before creating the application. In **Workers & Pages → Create application**, connect GitHub and select `HtetAung-2025/Novel-for-Mac`. Use these settings:
+
+| Setting | Value |
+| --- | --- |
+| Worker name | `novel-for-mac` |
+| Production branch | `main` |
+| Root directory | Repository root |
+| Build command | `npm run build:cloudflare` |
+| Deploy command | `npm run deploy:cloudflare` |
+
+`.node-version` selects Node.js 22 for Workers Builds, matching the locally tested runtime. The reviewed native install scripts are pinned in `package.json` for npm versions that enforce an install-script allowlist. The production build selects `wrangler.production.json`, excludes preview services and placeholder local bindings, and generates the deployable `dist/server/wrangler.json`. The deployment script refuses a local build. To inspect the upload without publishing, run `npm run build:cloudflare` followed by `npm run deploy:cloudflare:dry-run`.
+
+Configure the following under the deployed Worker's **Settings → Variables & Secrets**, using encrypted secrets for credentials. Build-only variables are not available to the running website. See [Cloudflare build configuration](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/).
+
+| Runtime setting | Purpose |
+| --- | --- |
+| `SUPABASE_URL` | Existing Supabase project URL; required for this production setup |
+| `SUPABASE_SECRET_KEY` | Existing server-side Supabase key; required |
+| `GEMINI_API_KEY` | Enables Gemini writing; templates remain the fallback |
+| `REMOTION_WORKER_SECRET` | A long private value, identical in Cloudflare and the Mac renderer's `.dev.vars` |
+| `STUDENT_ADMIN_PASSWORD` | Enables staff editing; at least 16 characters |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Optional illustration generation |
+| `AGNES_API_KEY` | Optional 12-second AI video generation |
+
+Keep the existing Supabase tables and storage buckets. Do not commit `.dev.vars` or put server credentials in `NEXT_PUBLIC_*` settings. After deployment, verify `/api/genres`, `/api/students`, and one full visitor flow before sharing the URL with visitors.
+
+To render videos for the deployed website, stop the local app's automatic renderer, keep the same `REMOTION_WORKER_SECRET` in the Mac's `.dev.vars`, and start a standalone renderer pointed at the actual deployed URL:
+
+```sh
+NOVEL_API_URL=https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev npm run remotion:worker
+```
+
+Keep this Terminal and the Mac running while exports are queued. The cloud website serves previews independently of this Mac process, but MP4 exports require the renderer. This setup does not add cloud rendering or establish capacity for 400 simultaneous visitors; benchmark the event's expected workload separately.
+
 ## Optional video setup
 
 The local novel flow runs without an API key. This version uses Agnes Video 2.5 Flash for 12-second AI videos. To enable it, copy `.dev.vars.example` to `.dev.vars` in this folder, set `AGNES_API_KEY` in that file, and restart. Use an Agnes account eligible for the free trial if you want to stay within that offer. Acceptance and generation time depend on Agnes.

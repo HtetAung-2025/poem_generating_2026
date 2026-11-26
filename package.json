@@ -5,10 +5,22 @@
   "engines": {
     "node": ">=22.13.0"
   },
+  "allowScripts": {
+    "esbuild@0.18.20": true,
+    "esbuild@0.25.12": true,
+    "esbuild@0.27.3": true,
+    "esbuild@0.28.1": true,
+    "unrs-resolver@1.11.1": true,
+    "workerd@1.20260515.1": true,
+    "fsevents": false
+  },
   "scripts": {
     "install:ci": "node scripts/install-ci.mjs",
     "dev": "node --import ./scripts/sites-env.mjs scripts/run-local.mjs dev",
     "build": "node scripts/run-framework.mjs build",
+    "build:cloudflare": "node scripts/cloudflare.mjs build",
+    "deploy:cloudflare": "node scripts/cloudflare.mjs deploy",
+    "deploy:cloudflare:dry-run": "node scripts/cloudflare.mjs dry-run",
     "start": "node --import ./scripts/sites-env.mjs scripts/run-local.mjs start",
     "db:local": "node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 migrations apply DB --config wrangler.local.json --local --persist-to .wrangler/state",
     "supabase:migrate:dry-run": "node --env-file=.dev.vars scripts/migrate-local-to-supabase.mjs --dry-run",
