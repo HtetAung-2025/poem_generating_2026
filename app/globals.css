@@ -16,31 +16,53 @@
 .chapter-genres button[aria-pressed="true"], .chapter-candidate:has(input:checked) { border-color: var(--purple); background: var(--lilac); }
 .chapter-genres button span, .chapter-candidate p { display: block; margin-top: 8px; font-size: .9rem; }
 .chapter-candidate input { margin-right: 8px; }
-.chapter-animated { writing-mode: vertical-rl; height: 330px; max-width: 100%; overflow-x: auto; margin: 18px auto; font-family: var(--serif); font-size: 1.15rem; line-height: 2; white-space: pre-wrap; }
-.chapter-animated p { margin-left: 1em; }
-.chapter-animated .chapter-turn { font-size: 1.3em; }
-.booklet { display: grid; gap: 16px; }
-.booklet-sheet { display: flex; aspect-ratio: 297 / 210; border: 1px solid var(--line); background: white; }
-.booklet-page { width: 50%; position: relative; overflow: hidden; padding: 5%; }
-.booklet-page + .booklet-page { border-left: 1px dashed var(--line); }
-.booklet-back { display: grid; place-items: center; color: var(--muted); }
-.booklet-cover { display: grid; place-items: center; isolation: isolate; background: #e9e3f5; }
-.booklet-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; }
-.booklet-cover h3 { writing-mode: vertical-rl; color: white; background: #211936c9; padding: 1em .6em; font-family: var(--serif); font-size: clamp(1.2rem, 3vw, 2rem); }
-.booklet-text { writing-mode: vertical-rl; font-family: var(--serif); white-space: pre-wrap; font-size: clamp(.85rem, 1.8vw, 1.2rem); line-height: 2; }
+.chapter-motion-stage {
+  --motion-ink: #322748;
+  --motion-bg: #f0ebf7;
+  --motion-entry: chapter-rise;
+  display: grid; place-items: center; min-height: 340px; margin: 18px 0; padding: 20px;
+  overflow: hidden; color: var(--motion-ink); background: var(--motion-bg);
+}
+.chapter-motion-stage[data-genre="mystery"], .chapter-motion-stage[data-genre="suspense"],
+.chapter-motion-stage[data-genre="horror"] { --motion-ink: #f7f2eb; --motion-bg: #242638; --motion-entry: chapter-emerge; }
+.chapter-motion-stage[data-genre="adventure"], .chapter-motion-stage[data-genre="youth"] {
+  --motion-ink: #553b31; --motion-bg: #fbe9d7; --motion-entry: chapter-sweep;
+}
+.chapter-motion-stage[data-genre="science"], .chapter-motion-stage[data-genre="surreal"] {
+  --motion-ink: #edf9f7; --motion-bg: #183c48; --motion-entry: chapter-sweep;
+}
+.chapter-motion-stage[data-genre="magical"] { --motion-ink: #f8f2ff; --motion-bg: #44375d; --motion-entry: chapter-float; }
+.chapter-motion-stage[data-genre="historical"], .chapter-motion-stage[data-genre="philosophy"] {
+  --motion-ink: #494237; --motion-bg: #eee8dc; --motion-entry: chapter-emerge;
+}
+.chapter-motion-stage[data-genre="human"], .chapter-motion-stage[data-genre="slice"] {
+  --motion-ink: #493944; --motion-bg: #f5e9e9; --motion-entry: chapter-float;
+}
+.chapter-motion-text {
+  writing-mode: vertical-rl; height: 270px; max-width: 100%; font-family: var(--serif);
+  font-size: clamp(1.2rem, 3vw, 1.6rem); line-height: 1.7; letter-spacing: .08em;
+}
+.chapter-motion-stage[data-turn="true"] .chapter-motion-text { font-size: clamp(1.35rem, 3.5vw, 1.8rem); font-weight: 700; }
+.chapter-motion-character { display: inline-block; animation: var(--motion-entry) 500ms ease-out both; }
+@keyframes chapter-rise { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: none; } }
+@keyframes chapter-emerge { from { opacity: 0; transform: scale(.88); } to { opacity: 1; transform: none; } }
+@keyframes chapter-sweep { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
+@keyframes chapter-float { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+.chapter-full-scroll { overflow-x: auto; margin: 18px 0; direction: rtl; }
+.chapter-full-story { direction: ltr; writing-mode: vertical-rl; height: 330px; width: max-content; min-width: 100%; font-family: var(--serif); font-size: 1.15rem; line-height: 2; white-space: pre-wrap; }
+.chapter-full-story p { margin-left: 1em; }
+.chapter-receipt { width: 48mm; max-width: 100%; margin: 0 auto; padding: 2mm; background: white; color: black; font-family: var(--serif); }
+.chapter-receipt img { display: block; width: 100%; height: auto; filter: grayscale(1); }
+.chapter-receipt h3 { margin: 5mm 0; text-align: center; font-size: 13pt; line-height: 1.4; overflow-wrap: anywhere; }
+.chapter-receipt-story { font-size: 10pt; line-height: 1.8; overflow-wrap: anywhere; }
+.chapter-receipt-story p + p { margin-top: 3mm; }
 .chapter-print-root { display: none; }
 
-@page { size: A4 landscape; margin: 0; }
+@page { size: auto; margin: 0; }
 @media print {
   body > :not(.chapter-print-root) { display: none !important; }
   .chapter-print-root { display: block; }
-  .booklet { display: block; width: 297mm; }
-  .booklet-sheet { width: 297mm; height: 210mm; border: 0; break-after: page; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .booklet-sheet:last-child { break-after: auto; }
-  .booklet-page { padding: 15mm; }
-  .booklet-page + .booklet-page { border-left: 0; }
-  .booklet-text { font-size: 14pt; line-height: 2; }
-  .booklet-cover h3 { font-size: 28pt; }
+  .chapter-receipt { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
 @font-face {
   font-family: "Exhibition Serif";

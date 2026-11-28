@@ -371,6 +371,42 @@ test("empty or non-JSON server errors are shown without a JSON parser exception"
   await assert.rejects(ui.exports.chapterRequest("/api/test"), /HTTP 500/u);
 });
 
+test("receipt renders the cover, title and four story sections in reading order", async () => {
+  const uiBundle = await build({
+    entryPoints: [new URL("../app/second-chapter.tsx", import.meta.url).pathname],
+    bundle: true, platform: "node", format: "cjs", packages: "external", write: false,
+  });
+  const ui = { exports: {} };
+  const require = createRequire(import.meta.url);
+  new Function("module", "exports", "require", uiBundle.outputFiles[0].text)(ui, ui.exports, require);
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const html = renderToStaticMarkup(React.createElement(ui.exports.Receipt, {
+    chapter: { title: "窓辺の手紙", sections: Object.values(geminiResponse.sections), imageUrl: "/cover" }
+  }));
+  const content = html.slice(html.indexOf("<article"));
+  const positions = ["<img", "窓辺の手紙", ...Object.values(geminiResponse.sections)].map((part) => content.indexOf(part));
+  assert.ok(positions.every((position) => position >= 0));
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
+});
+
+test("kinetic scenes preserve every character in order and mark the story's turn", async () => {
+  const uiBundle = await build({
+    entryPoints: [new URL("../app/second-chapter.tsx", import.meta.url).pathname],
+    bundle: true, platform: "node", format: "cjs", packages: "external", write: false,
+  });
+  const ui = { exports: {} };
+  new Function("module", "exports", "require", uiBundle.outputFiles[0].text)(
+    ui, ui.exports, createRequire(import.meta.url),
+  );
+  const sections = ["あ".repeat(31) + "🌸" + "い".repeat(35), "承。", "転".repeat(40), "結。"];
+  const scenes = ui.exports.chapterMotionScenes(sections);
+  assert.equal(scenes.map(({ text }) => text).join(""), sections.join(""));
+  assert.ok(scenes.every(({ text }) => Array.from(text).length <= 32));
+  assert.equal(scenes.filter(({ turn }) => turn).map(({ text }) => text).join(""), sections[2]);
+  assert.equal(scenes.filter(({ turn, sectionStart }) => turn && sectionStart).length, 1);
+});
+
 test("cover generation fails explicitly without provider configuration", async () => {
   assert.equal((await generateSecondChapterImage(code)).status, 503);
 });

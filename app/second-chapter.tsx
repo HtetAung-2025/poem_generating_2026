@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { categories, genres } from "@/lib/story-data.mjs";
 import type { Visit } from "@/lib/visit-types";
@@ -16,6 +16,13 @@ type Chapter = {
 const subscribe = () => () => {};
 const isClient = () => true;
 const isServer = () => false;
+const motionQuery = "(prefers-reduced-motion: reduce)";
+const subscribeMotion = (onChange: () => void) => {
+  const media = window.matchMedia(motionQuery);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+};
+const prefersReducedMotion = () => window.matchMedia(motionQuery).matches;
 
 export async function chapterRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { cache: "no-store", ...init });
@@ -32,57 +39,97 @@ export async function chapterRequest<T>(path: string, init?: RequestInit): Promi
   return data;
 }
 
-function Booklet({ chapter, onCoverLoad, onCoverError }: {
+export function Receipt({ chapter, onCoverLoad, onCoverError }: {
   chapter: Chapter; onCoverLoad?: () => void; onCoverError?: () => void;
 }) {
-  return <div className="booklet">
-    <div className="booklet-sheet">
-      <div className="booklet-page booklet-cover">
-        {chapter.imageUrl && <img src={chapter.imageUrl} alt="小説の表紙画像" onLoad={onCoverLoad} onError={onCoverError}/>}
-        <h3>{chapter.title}</h3>
-      </div>
-      <div className="booklet-page booklet-back"><p>第二章</p></div>
-    </div>
-    <div className="booklet-sheet">
-      <div className="booklet-page booklet-text"><p>{chapter.sections.slice(2).join("\n\n")}</p></div>
-      <div className="booklet-page booklet-text"><p>{chapter.sections.slice(0, 2).join("\n\n")}</p></div>
-    </div>
-  </div>;
+  return <article className="chapter-receipt" aria-label="レシート印刷プレビュー">
+    {chapter.imageUrl && <img src={chapter.imageUrl} alt="小説の表紙画像" onLoad={onCoverLoad} onError={onCoverError}/>}
+    <h3>{chapter.title}</h3>
+    <div className="chapter-receipt-story">{chapter.sections.map((section, index) => <p key={index}>{section}</p>)}</div>
+  </article>;
+}
+
+export function chapterMotionScenes(sections: string[]) {
+  return sections.flatMap((section, index) => {
+    const characters = Array.from(section);
+    return Array.from({ length: Math.ceil(characters.length / 32) }, (_, part) => ({
+      text: characters.slice(part * 32, (part + 1) * 32).join(""),
+      turn: index === 2,
+      sectionStart: part === 0
+    }));
+  });
 }
 
 function AnimatedStory({ chapter }: { chapter: Chapter }) {
-  const [visible, setVisible] = useState(0);
-  const storyText = chapter.sections.join("");
-  const characters = Array.from(storyText).length;
+  const [playing, setPlaying] = useState(true);
+  const [cursor, setCursor] = useState({ section: 0, visible: 0 });
+  const readingRef = useRef<HTMLElement>(null);
+  const reducedMotion = useSyncExternalStore(subscribeMotion, prefersReducedMotion, isServer);
+  const storyText = chapter.sections.join("\n\n");
+  const sections = useMemo(() => storyText.split("\n\n"), [storyText]);
+  const scenes = useMemo(() => chapterMotionScenes(sections), [sections]);
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      const timer = window.setTimeout(() => setVisible(characters), 0);
-      return () => window.clearTimeout(timer);
+    if (!window.matchMedia(motionQuery).matches) readingRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, []);
+  useEffect(() => {
+    if (!playing) return;
+    let timer: number;
+    if (reducedMotion) {
+      timer = window.setTimeout(() => setPlaying(false), 0);
+    } else {
+      const characters = scenes.map((scene) => Array.from(scene.text));
+      const fast = ["adventure", "science", "surreal"].includes(chapter.genreId);
+      const slow = ["mystery", "suspense", "horror", "philosophy"].includes(chapter.genreId);
+      let section = 0;
+      let visible = 0;
+      const advance = () => {
+        if (visible < characters[section].length) {
+          const character = characters[section][visible++];
+          setCursor({ section, visible });
+          const pause = /[。！？]/u.test(character) ? 320 : /[、，]/u.test(character) ? 140 : 0;
+          timer = window.setTimeout(advance, (fast ? 65 : slow ? 110 : 85) + pause);
+        } else if (section < characters.length - 1) {
+          timer = window.setTimeout(() => {
+            section++;
+            visible = 0;
+            setCursor({ section, visible });
+            timer = window.setTimeout(advance, scenes[section].turn && scenes[section].sectionStart ? 650 : 300);
+          }, 1200);
+        } else {
+          timer = window.setTimeout(() => setPlaying(false), 1500);
+        }
+      };
+      timer = window.setTimeout(advance, 350);
     }
-    let index = 0;
-    const timers: number[] = [];
-    for (const [sectionIndex, section] of chapter.sections.entries()) {
-      for (let charIndex = 0; charIndex < Array.from(section).length; charIndex++) {
-        index++;
-        const delay = index * 75 + (sectionIndex >= 2 ? 750 : 0) + sectionIndex * 450;
-        const count = index;
-        timers.push(window.setTimeout(() => setVisible((current) => Math.max(current, count)), delay));
-      }
-    }
-    return () => timers.forEach(window.clearTimeout);
-  }, [storyText, characters, chapter.sections]);
-  return <section className="chapter-reading">
+    return () => window.clearTimeout(timer);
+  }, [playing, scenes, chapter.genreId, reducedMotion]);
+
+  function replay() {
+    setCursor({ section: 0, visible: 0 });
+    setPlaying(true);
+  }
+
+  return <section className="chapter-reading" ref={readingRef}>
     <h2>{chapter.title}</h2>
-    <div className="chapter-animated" aria-label="小説">
-      {chapter.sections.map((section, index) => {
-        const start = chapter.sections.slice(0, index).reduce((sum, item) => sum + Array.from(item).length, 0);
-        return <p key={index} className={index === 2 ? "chapter-turn" : undefined}>
-          {Array.from(section).slice(0, Math.max(0, visible - start)).join("")}
-        </p>;
-      })}
-    </div>
-    {visible < characters && <button className="text-button" type="button" onClick={() => setVisible(characters)}>全文を表示</button>}
-    {visible >= characters && <p>全文を自由に読み返せます。</p>}
+    {playing ? <>
+      <div className="chapter-motion-stage" data-genre={chapter.genreId} data-turn={scenes[cursor.section]?.turn} aria-hidden="true">
+        <p className="chapter-motion-text" key={cursor.section}>
+          {Array.from(scenes[cursor.section]?.text ?? "").slice(0, cursor.visible).map((character, index) =>
+            <span className="chapter-motion-character" key={index}>{character}</span>)}
+        </p>
+      </div>
+      <p className="sr-only">小説の演出中です。「全文を表示」で小説を読めます。</p>
+      <button className="text-button" type="button" onClick={() => setPlaying(false)}>全文を表示</button>
+    </> : <>
+      <div className="chapter-full-scroll" tabIndex={0} aria-label="小説全文">
+        <div className="chapter-full-story">
+          {sections.map((section, index) => <p key={index}>{section}</p>)}
+        </div>
+      </div>
+      <p>全文を自由に読み返せます。横にスクロールしてお読みください。</p>
+      {!reducedMotion &&
+        <button className="text-button" type="button" onClick={replay}>もう一度見る</button>}
+    </>}
   </section>;
 }
 
@@ -184,7 +231,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   }
 
   return <div className="chapter-booth">
-    <header><p className="eyebrow">第二章</p><h1>出会いから、小さな一冊を。</h1></header>
+    <header><p className="eyebrow">第二章</p><h1>出会いから、小さな物語を。</h1></header>
     {!visit ? <section className="chapter-step">
       <h2>受付のIDを読み取る</h2>
       <p>受付で作ったQRコードをかざしてください。</p>
@@ -231,19 +278,20 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       </> : <>
         {chapter.temporary && <p className="feedback">仮の学生プロフィールを使った小説です。</p>}
         <AnimatedStory chapter={chapter}/>
-        <section className="chapter-step"><h2>表紙と小冊子</h2>
+        <section className="chapter-step"><h2>表紙とレシート印刷</h2>
           <p>表紙画像の生成にはCloudflare Workers AIを使用します。利用枠を超えると料金が発生する場合があります。</p>
           {chapter.imageStatus !== "ready" && <button className="button button-secondary" type="button"
             disabled={busy || chapter.imageStatus === "rendering" || !chapter.imageRetryable}
             onClick={() => void cover()}>{busy || chapter.imageStatus === "rendering" ? "表紙を生成中" : "確認して表紙をつくる"}</button>}
           {chapter.imageMessage && <p className="feedback" role="status">{chapter.imageMessage}</p>}
           {chapter.imageUrl && <>
-            <p>印刷プレビュー：A4横・両面印刷（短辺とじ）、中央で二つ折りにしてください。</p>
-            <Booklet chapter={chapter} onCoverLoad={() => setLoadedCover(chapter.imageUrl ?? "")}
+            <p>印刷プレビュー：58 mmのレシート用紙に、表紙・題名・本文を片面で続けて印刷します。本文は読みやすい横書きです。</p>
+            <p>印刷画面で58 mmロール紙、倍率100%、ヘッダー・フッターなしを選んでください。プリンターによって設定や印刷結果が異なるため、事前に試し刷りしてください。</p>
+            <Receipt chapter={chapter} onCoverLoad={() => setLoadedCover(chapter.imageUrl ?? "")}
               onCoverError={() => { setLoadedCover(""); setError("表紙画像を読み込めませんでした。再読み込みしてください。"); }}/>
             <button className="button button-primary" type="button" disabled={!mounted || loadedCover !== chapter.imageUrl}
               onClick={() => window.print()}>印刷する</button>
-            {mounted && createPortal(<div className="chapter-print-root"><Booklet chapter={chapter}/></div>, document.body)}
+            {mounted && createPortal(<div className="chapter-print-root"><Receipt chapter={chapter}/></div>, document.body)}
           </>}
         </section>
         <section className="chapter-step">

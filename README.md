@@ -12,7 +12,7 @@ For the 2026-11-24 live and code-verified working-status audit, see [docs/curren
 2. Unzip the download and open `Start.command` inside `Novel-for-Mac`. The first run downloads dependencies and creates the local database.
 3. Keep Terminal open and go to [http://127.0.0.1:8787](http://127.0.0.1:8787) after the server is ready. Press **Control-C** in Terminal to stop the website.
 
-You can also open Terminal in the extracted folder and run `bash Start.command`. Use **受付・来場者** to create an ID and **第二章** to make a booklet.
+You can also open Terminal in the extracted folder and run `bash Start.command`. Use **受付・来場者** to create an ID and **第二章** to make a receipt-style novel.
 
 This copy starts with an empty local bookshelf. Novels and generated illustrations are stored on this Mac under `.wrangler/state` in the project folder. Keep that directory to retain them across restarts. The server listens on this Mac and lets you try the full novel flow in one browser. A phone needs a shared HTTPS deployment to use its own camera and reach the same app.
 
@@ -97,7 +97,7 @@ To enable it, add `CLOUDFLARE_ACCOUNT_ID` and a server-side `CLOUDFLARE_API_TOKE
 
 Staff can edit student profiles at `/admin/students`. Set `STUDENT_ADMIN_PASSWORD` in `.dev.vars` to a private password of at least 16 characters. The staff page requires this password to view and update student records; it is held in page memory only. Student profiles use the four categories and choices in the design PDF; visitor profiles retain their existing choices. Saving a student's actual answers removes their temporary-data marker.
 
-## 第二章：小冊子
+## 第二章：レシート印刷
 
 受付で呼び名と4項目を選んでIDを作成し、表示されたQRコードを撮影するか受付コードを控えます。受付では小説作成に進みません。次の来場者には「別の来場者のIDをつくる」を使います。ナビゲーションの「第二章」でQRコードまたは受付コードを読み取り、12ジャンルから選びます。同じ端末で試す場合はID画面の「この端末で第二章を開く」も使えます。
 
@@ -105,7 +105,7 @@ Staff can edit student profiles at `/admin/students`. Set `STUDENT_ADMIN_PASSWOR
 
 学生60人分の回答は現在すべて仮データです。テスト時は第二章の「デモモード」をオンにすると、仮プロフィールも推薦に含まれます。仮の候補と作品には表示が付きます。1つのIDには1作品が保存されるため、試作用IDを使い、本番では実際の回答を登録してデモモードをオフにしてください。スタッフ用の学生プロフィール画面で実際の回答を保存すると、仮データの表示が解除されます。
 
-完成画面では縦書きの本文が順に現れます。「全文を表示」で演出を省略でき、端末の視差効果を減らす設定にも対応します。表紙画像は料金の注意を確認してから生成します。印刷には表紙画像が必要です。A4横、両面印刷、短辺とじ、倍率100%を選び、中央で二つ折りにしてください。プリンターによって両面の向きが異なるため、本番前に試し刷りしてください。完成画面には、小説を選んだ学生のところに持っていく案内も表示されます。
+完成画面ではジャンルに合わせた色、動き、速度で縦書きの文字が順に現れ、転換部分を強調します。演出後は全文を読み返せ、「もう一度見る」で再生できます。「全文を表示」で演出を省略でき、端末の視差効果を減らす設定では全文を直接表示します。動画の生成や音声はありません。表紙画像は料金の注意を確認してから生成します。印刷には表紙画像が必要です。58 mm幅のレシート用紙に、表紙・題名・横書きの本文を片面で続けて印刷します。印刷ダイアログでレシートプリンターと58 mmのロール紙を選び、倍率100%、ヘッダー・フッターなしに設定してください。用紙の長さ、余白、画像の濃さ、改ページはプリンターやドライバーにより異なるため、本番前に実機で試し刷りしてください。完成画面には、小説を選んだ学生のところに持っていく案内も表示されます。
 
 ローカル環境は `Start.command` が新しいD1マイグレーションを適用します。Supabaseを使用する場合は、アプリの `SUPABASE_URL` と同じプロジェクトのSQL Editorで [`0004_second_chapter.sql`](supabase/migrations/0004_second_chapter.sql) を実行してください。表紙生成用の `0002_novel_images.sql` とCloudflare Workers AIの設定も確認してください。既存の小説や画像は削除されません。
 
