@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { categories, validSelections } from "@/lib/story-data.mjs";
+import { studentCategories, validStudentSelections } from "@/lib/student-profiles.mjs";
 import type { Selections, Student } from "@/lib/visit-types";
 import { Icon } from "../../visual";
 
@@ -57,7 +57,7 @@ export function StudentAdmin() {
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || !validSelections(selections) || busy) return;
+    if (!selected || !validStudentSelections(selections) || busy) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -121,7 +121,7 @@ export function StudentAdmin() {
         {selected.selectionsTemporary && <p className="feedback" role="status">
           仮データです。実際の回答を集めたら選び直して保存してください。
         </p>}
-        {categories.map(({ id, label, part, icon, choices }) => (
+        {studentCategories.map(({ id, label, part, icon, choices }) => (
           <fieldset key={id} className="choice-group">
             <legend className="sr-only">{label}</legend>
             <div className="choice-heading">
@@ -140,7 +140,7 @@ export function StudentAdmin() {
         ))}
         {error && <p className="feedback" role="alert">{error}</p>}
         {notice && <p className="feedback" role="status">{notice}</p>}
-        <button className="button button-primary" type="submit" disabled={busy || !validSelections(selections)}>
+        <button className="button button-primary" type="submit" disabled={busy || !validStudentSelections(selections)}>
           {busy ? "保存しています" : "プロフィールを保存"}
         </button>
       </form>}

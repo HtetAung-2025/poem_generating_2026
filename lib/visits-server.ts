@@ -1,12 +1,10 @@
 import { env } from "cloudflare:workers";
-import { getVideoResult, submitVideo, VideoProviderError } from "./agnes-video";
-import type { VideoFailure } from "./agnes-video";
 import { CloudflareImageError, generateNovelImage } from "./cloudflare-image.mjs";
 import { buildIllustrationPrompt } from "./illustration-prompt.mjs";
 import { genreBackgroundUrls } from "./genre-background.mjs";
 import { uniqueNaturalBookTitle } from "./book-title.mjs";
 import { GeminiStoryError, generateGeminiStory } from "./gemini-story.mjs";
-import { buildVisitorVideoData, buildVisitorVideoSections } from "./story-video.mjs";
+import { secondChapterCandidates, temporaryStudent } from "./second-chapter.mjs";
 import { getSupabaseConfig } from "./supabase";
 import { SupabaseRequestError, encodeStoragePath, fetchSupabase, supabaseJson } from "./supabase-rest.mjs";
 import {
@@ -18,35 +16,10 @@ import type { Book, Draft, Original, Student, Story, Visit } from "./visit-types
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE = /^[A-HJ-NP-Z2-9]{10}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const VIDEO_OBJECT_PREFIX = "ai-videos/";
-const VIDEO_STORAGE_BUCKET = "novel-videos";
-const REMOTION_VIDEO_PREFIX = "remotion-videos/";
 const IMAGE_OBJECT_PREFIX = "ai-images/";
 const IMAGE_STORAGE_BUCKET = "novel-images";
-const VIDEO_JOB_PREFIX = "agnes:";
-const VIDEO_RESERVATION_PREFIX = "agnes:submitting:";
-const VIDEO_FAILED = "agnes:failed";
-const VIDEO_FAILURE_MESSAGES: Record<VideoFailure, string> = {
-  key: "AgnesがAPIキーを認証できませんでした。国際版の「API Keys」で発行したキーを確認してください。",
-  access: "Agnesがこのアカウントの動画生成を許可しませんでした。無料枠の利用条件を確認してください。",
-  credits: "Agnesで無料枠を利用できるか確認してください。",
-  capacity: "Agnesの無料動画枠が混み合っています。少し時間をおいてお試しください。",
-  limit: "Agnesの利用制限で動画の依頼が止まっています。",
-  gateway_limit: "Agnes側の接続制限で、サイトからの動画依頼を受け付けられません。",
-  quota: "Agnesの動画利用枠が上限に達しました。",
-  request: "Agnesが動画の依頼内容を受け付けませんでした。",
-  connection: "Agnesと通信できませんでした。時間をおいてお試しください。",
-  timeout: "Agnesから受付の確認が届きませんでした。時間をおいてお試しください。",
-  result: "Agnesから動画を受け取れませんでした。"
-};
-const VIDEO_LEASE_MS = 45_000;
-const VIDEO_POLL_MS = 8_000;
-const MAX_VIDEO_BYTES = 24 * 1024 * 1024;
 const IMAGE_LEASE_MS = 120_000;
-const REMOTION_LEASE_MS = 5 * 60_000;
-const REMOTION_MAX_ATTEMPTS = 3;
-const REMOTION_WORKER_FAILURE = "保存用の動画を準備できませんでした。プレビューをご覧いただくか、もう一度お試しください。";
-
+const CHAPTER_LEASE_MS = 90_000;
 type Illustration = {
   status: "rendering" | "ready" | "failed";
   job?: string;
@@ -55,22 +28,24 @@ type Illustration = {
   message?: string;
   retryable?: boolean;
 };
-type RemotionVideoState = {
-  status: "pending" | "rendering" | "completed" | "failed" | "ready";
-  jobId?: string;
-  leaseId?: string;
-  leaseUntil?: number;
-  startedAt?: number;
-  updatedAt?: number;
-  retryAt?: number;
-  attempt?: number;
-  key?: string;
-  message?: string;
-};
 type SavedFinalStory = Story & {
   illustration?: Illustration;
-  remotionVideo?: RemotionVideoState;
 };
+type SecondChapter = {
+  genreId: string;
+  studentCode: string;
+  studentName: string;
+  temporary?: boolean;
+  title: string;
+  sections: string[];
+  illustration?: Illustration;
+};
+type ChapterGeneration = { kind: "generating"; job: string; started: number };
+type ChapterState = SecondChapter | ChapterGeneration;
+
+function isChapterGeneration(chapter: ChapterState): chapter is ChapterGeneration {
+  return "kind" in chapter && chapter.kind === "generating";
+}
 
 type VisitRow = {
   id: string;
@@ -85,7 +60,8 @@ type VisitRow = {
   visitor_name: string;
   drafts: string;
   finished_at: number | null;
-  video_status: Exclude<Visit["videoStatus"], "unavailable">;
+  second_chapter: string | null;
+  video_status: "idle" | "pending" | "rendering" | "ready" | "failed";
   video_job: string | null;
   video_started: number | null;
   video_key: string | null;
@@ -98,7 +74,7 @@ function db() {
 }
 
 function bucket() {
-  if (!env.BUCKET) throw new Error("The video storage is unavailable.");
+  if (!env.BUCKET) throw new Error("The media storage is unavailable.");
   return env.BUCKET;
 }
 
@@ -135,10 +111,6 @@ function makeCode() {
     (byte) => CODE_ALPHABET[byte % CODE_ALPHABET.length]).join("");
 }
 
-function remotionVideoKey(visitId: string, jobId?: string) {
-  return `${REMOTION_VIDEO_PREFIX}${visitId}/${jobId ?? "story"}.mp4`;
-}
-
 const json = (payload: object, status = 200) =>
   Response.json(payload, { status, headers: { "Cache-Control": "no-store" } });
 
@@ -170,16 +142,6 @@ async function lookupById(id: string) {
   return db().prepare("SELECT * FROM visits WHERE id = ?").bind(id).first<VisitRow>();
 }
 
-function videoStatus(row: VisitRow): Visit["videoStatus"] {
-  if (!row.final_story) return "idle";
-  if (row.video_status === "ready" && row.video_key?.startsWith(VIDEO_OBJECT_PREFIX)) return "ready";
-  if (!env.AGNES_API_KEY?.trim() || (!getSupabaseConfig() && !env.BUCKET)) return "unavailable";
-  if (row.video_job === VIDEO_FAILED || row.video_job?.startsWith(VIDEO_FAILED + ":")) return "failed";
-  if (row.video_status !== "rendering" || !row.video_job?.startsWith(VIDEO_JOB_PREFIX)) return "pending";
-  if (row.video_job.startsWith(VIDEO_RESERVATION_PREFIX) && (row.video_started ?? 0) <= Date.now()) return "failed";
-  return "rendering";
-}
-
 function imageStatus(row: VisitRow, illustration?: Illustration): Visit["imageStatus"] {
   if (!row.final_story) return "idle";
   if (illustration?.status === "ready" && illustration.key?.startsWith(IMAGE_OBJECT_PREFIX)) return "ready";
@@ -197,7 +159,7 @@ export async function readStudents() {
   const values = config
     ? await supabaseRows<{ data: Student }>("students",
       new URLSearchParams({ select: "data", order: "code.asc" }))
-    : students.map((student) => ({ data: student }));
+    : students.map((student) => ({ data: temporaryStudent(student) }));
   return json({ students: values.map(({ data }) => data) });
 }
 
@@ -262,22 +224,9 @@ function present(row: VisitRow): Visit {
   const initial = drafts[0]?.story ?? (source && firstDraft(source, row.visitor_name));
   const { title, body, count, accent, videoLines } = initial ?? {};
   const original = initial ? { title, body, count, accent, videoLines } as Story : null;
-  const status = videoStatus(row);
-  const failure = row.video_job?.slice(VIDEO_FAILED.length + 1);
   const savedFinal = row.final_story ? JSON.parse(row.final_story) as SavedFinalStory : null;
   const illustration = savedFinal?.illustration;
   const illustratedStatus = imageStatus(row, illustration);
-  const remotionVideo = savedFinal?.remotionVideo;
-  const remotionVideoStatus: Visit["remotionVideoStatus"] = !savedFinal ? "idle"
-    : !getSupabaseConfig() && !env.BUCKET ? "unavailable"
-    : remotionVideo?.status === "ready" || remotionVideo?.status === "completed" ? "completed"
-      : remotionVideo?.status === "rendering" && (remotionVideo.leaseUntil ?? 0) <= Date.now()
-        ? (remotionVideo.attempt ?? 1) < REMOTION_MAX_ATTEMPTS ? "pending" : "failed"
-        : remotionVideo?.status === "rendering" ? "rendering"
-          : remotionVideo?.status === "pending" ? "pending"
-            : remotionVideo?.status === "failed" ? "failed" : "idle";
-  const remotionVideoKeyIsOwned = typeof remotionVideo?.key === "string" &&
-    remotionVideo.key.startsWith(`${REMOTION_VIDEO_PREFIX}${row.id}/`);
   const final = savedFinal ? {
     title: savedFinal.title, body: savedFinal.body, count: savedFinal.count,
     accent: savedFinal.accent, videoLines: savedFinal.videoLines
@@ -296,17 +245,6 @@ function present(row: VisitRow): Visit {
     encounters,
     story: drafts.at(-1)?.story ?? JSON.parse(row.current) as Story | null,
     final,
-    videoStatus: status,
-    videoMessage: status === "failed" && failure && Object.hasOwn(VIDEO_FAILURE_MESSAGES, failure)
-      ? VIDEO_FAILURE_MESSAGES[failure as VideoFailure] : null,
-    videoRetryAt: status === "failed" && row.video_job?.startsWith(VIDEO_FAILED + ":") ? row.video_started : null,
-    videoUrl: status === "ready" ? `/api/visits/${row.code}/video` : null,
-    remotionVideoStatus,
-    remotionVideoMessage: remotionVideoStatus === "failed"
-      ? remotionVideo?.message ?? REMOTION_WORKER_FAILURE : null,
-    remotionVideoAttempt: remotionVideo?.attempt ?? 0,
-    remotionVideoUrl: remotionVideoStatus === "completed" && remotionVideoKeyIsOwned
-      ? `/api/visits/${row.code}/remotion-video` : null,
     imageStatus: illustratedStatus,
     imageMessage: illustratedStatus === "failed"
       ? illustration?.message ?? "生成の応答を確認できませんでした。再試行すると、もう一度利用料金が発生する場合があります。"
@@ -381,7 +319,146 @@ export async function createVisit(request: Request) {
 
 export async function readVisit(code: string) {
   const row = await lookup(code);
-  return row ? json({ visit: present(await refreshVideo(row)) }) : unknownVisit();
+  return row ? json({ visit: present(row) }) : unknownVisit();
+}
+
+function presentChapter(row: VisitRow, chapter: SecondChapter) {
+  const illustration = chapter.illustration;
+  const ready = illustration?.status === "ready" && illustration.key?.startsWith(IMAGE_OBJECT_PREFIX);
+  const expired = illustration?.status === "rendering" && Date.now() - (illustration.started ?? 0) > IMAGE_LEASE_MS;
+  return {
+    genreId: chapter.genreId, studentCode: chapter.studentCode, studentName: chapter.studentName, temporary: chapter.temporary === true,
+    title: chapter.title, sections: chapter.sections,
+    imageStatus: ready ? "ready" : expired ? "failed" : illustration?.status ?? "pending",
+    imageMessage: expired ? "生成結果を確認できませんでした。重複課金を避けるため再試行を停止しました。" : illustration?.message ?? null,
+    imageRetryable: !expired && illustration?.retryable !== false,
+    imageUrl: ready ? `/api/visits/${row.code}/second-chapter/image` : null,
+  };
+}
+
+async function chapterStudents() {
+  if (!getSupabaseConfig()) return students.map(temporaryStudent);
+  const values = await supabaseRows<{ data: Student }>("students",
+    new URLSearchParams({ select: "data", order: "code.asc" }));
+  return values.map(({ data }) => data);
+}
+
+export async function readSecondChapter(request: Request, code: string) {
+  const row = await lookup(code);
+  if (!row) return unknownVisit();
+  if (!Object.hasOwn(row, "second_chapter")) {
+    console.error("second_chapter_schema_missing");
+    return problem("第二章のデータベース設定が必要です。管理者にマイグレーションの適用を依頼してください。", 503);
+  }
+  const chapter = row.second_chapter ? JSON.parse(row.second_chapter) as ChapterState : null;
+  if (chapter && isChapterGeneration(chapter)) {
+    if (Date.now() - chapter.started <= CHAPTER_LEASE_MS) return problem("小説を生成中です。しばらくしてから開き直してください。", 409);
+    return json({ visit: present(row), chapter: null, message: "前回の生成が中断されました。もう一度小説をつくってください。" });
+  }
+  const genreId = new URL(request.url).searchParams.get("genre");
+  if (genreId !== null) {
+    if (!Object.hasOwn(genres, genreId)) return problem("ジャンルを選んでください。", 400);
+    const includeTemporary = new URL(request.url).searchParams.get("demo") === "1";
+    const candidates = secondChapterCandidates(JSON.parse(row.selections), genreId, await chapterStudents(), includeTemporary);
+    if (candidates.length < 3) {
+      return problem("特徴が登録された学生が3人未満です。スタッフに学生情報の登録を依頼してください。", 409);
+    }
+    return json({ candidates: candidates.map(({ studentCode, studentName, selections, temporary, reason, synopsis }) =>
+      ({ studentCode, studentName, selections, temporary, reason, synopsis })) });
+  }
+  return json({ visit: present(row), chapter: chapter ? presentChapter(row, chapter) : null });
+}
+
+async function writeSecondChapter(row: VisitRow, chapter: ChapterState | null) {
+  const secondChapter = chapter ? JSON.stringify(chapter) : null;
+  if (getSupabaseConfig()) {
+    return supabaseUpdate({ id: row.id, revision: row.revision }, {
+      second_chapter: secondChapter, revision: row.revision + 1
+    });
+  }
+  return Boolean((await db().prepare(`
+    UPDATE visits SET second_chapter = ?, revision = ? WHERE id = ? AND revision = ?
+  `).bind(secondChapter, row.revision + 1, row.id, row.revision).run()).meta.changes);
+}
+
+async function finishChapterGeneration(code: string, job: string, chapter: SecondChapter | null) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const row = await lookup(code);
+    if (!row?.second_chapter) return false;
+    const current = JSON.parse(row.second_chapter) as ChapterState;
+    if (!isChapterGeneration(current) || current.job !== job) return false;
+    if (await writeSecondChapter(row, chapter)) return true;
+  }
+  return false;
+}
+
+export async function createSecondChapter(request: Request, code: string) {
+  const input = await request.json().catch(() => null) as { genreId?: string; studentCode?: string; demo?: boolean } | null;
+  if (!input?.genreId || !Object.hasOwn(genres, input.genreId) || typeof input.studentCode !== "string") {
+    return problem("ジャンルと学生を選んでください。", 400);
+  }
+  if (input.demo !== undefined && typeof input.demo !== "boolean") return problem("デモモードの指定を確認してください。", 400);
+  let reservation: { job: string; visitorSelections: Record<string, string>; student: {
+    studentCode: string; studentName: string; selections: Record<string, string>; temporary: boolean
+  } } | null = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const row = await lookup(code);
+    if (!row) return unknownVisit();
+    if (!Object.hasOwn(row, "second_chapter")) {
+      console.error("second_chapter_schema_missing");
+      return problem("第二章のデータベース設定が必要です。管理者にマイグレーションの適用を依頼してください。", 503);
+    }
+    if (row.second_chapter) {
+      const current = JSON.parse(row.second_chapter) as ChapterState;
+      if (!isChapterGeneration(current)) return json({ chapter: presentChapter(row, current) });
+      if (Date.now() - current.started <= CHAPTER_LEASE_MS) return problem("小説を生成中です。しばらくしてから開き直してください。", 409);
+    }
+    const includeTemporary = input.demo === true;
+    const visitorSelections = JSON.parse(row.selections) as Record<string, string>;
+    const candidates = secondChapterCandidates(visitorSelections, input.genreId, await chapterStudents(), includeTemporary);
+    if (candidates.length < 3) return problem("特徴が登録された学生が3人未満です。", 409);
+    const selected = candidates.find((candidate) => candidate.studentCode === input.studentCode);
+    if (!selected) return problem("学生の推薦が更新されました。もう一度選んでください。", 409);
+    if (!selected.selections) return problem("学生のプロフィールが不完全です。", 409);
+    if (!env.GEMINI_API_KEY?.trim()) return problem("Gemini APIキーが設定されていません。管理者にお問い合わせください。", 503);
+    const job = crypto.randomUUID();
+    if (await writeSecondChapter(row, { kind: "generating", job, started: Date.now() })) {
+      reservation = { job, visitorSelections, student: { ...selected, selections: selected.selections } };
+      break;
+    }
+  }
+  if (!reservation) return problem("ほかの画面で更新中です。もう一度お試しください。", 409);
+  let generated: { title: string; text: string };
+  try {
+    const story = await generateGeminiStory({
+      ...geminiStoryConfig(), stage: "second", genre: genres[input.genreId as keyof typeof genres][0],
+      selections: reservation.visitorSelections, student: { selections: reservation.student.selections },
+    });
+    if (!story.title) throw new GeminiStoryError(502, "Gemini title is missing.");
+    generated = { title: story.title, text: story.text };
+  } catch (error) {
+    if (!await finishChapterGeneration(code, reservation.job, null)) {
+      console.error("second_chapter_generation_release_failed");
+      return problem("生成状態を解除できませんでした。しばらくしてからもう一度お試しください。", 503);
+    }
+    if (!(error instanceof GeminiStoryError)) throw error;
+    console.error("second_chapter_gemini_failed", { status: error.status });
+    if (error.status === 401 || error.status === 403) return problem("Gemini APIキーまたはアクセス権を確認してください。", 502);
+    if (error.status === 429) return problem("Geminiの利用上限に達しました。時間をおいて再試行してください。", 503);
+    if (error.status === 504) return problem("Geminiへの接続がタイムアウトしました。もう一度お試しください。", 504);
+    return problem("Geminiで小説を生成できませんでした。もう一度お試しください。", 502);
+  }
+  const chapter: SecondChapter = {
+    genreId: input.genreId, studentCode: reservation.student.studentCode, studentName: reservation.student.studentName,
+    temporary: reservation.student.temporary, title: generated.title, sections: generated.text.split("\n\n")
+  };
+  if (!await finishChapterGeneration(code, reservation.job, chapter)) {
+    console.error("second_chapter_generation_save_failed");
+    return problem("生成した小説を保存できませんでした。管理者にお問い合わせください。", 503);
+  }
+  const saved = await lookup(code);
+  if (!saved) return unknownVisit();
+  return json({ chapter: presentChapter(saved, chapter) });
 }
 
 export async function readBooks(request?: Request) {
@@ -498,6 +575,7 @@ async function geminiOpening(original: Original, row: VisitRow, fallback: Story)
 }
 
 async function geminiEncounter(previous: Story, row: VisitRow, student: Student, encounters: Student[], original: Original) {
+  if (!student.source) throw new Error("Legacy student source is missing.");
   const fallback = appendDraft(previous, encounters, student);
   try {
     const generated = await generateGeminiStory({
@@ -579,6 +657,9 @@ async function updateStory(code: string, action: "start" | "encounter" | "finish
   if (action === "encounter" && !student) {
     return problem("学生IDが見つかりません。ブースにあるコードを確認してください。", 404);
   }
+  if (action === "encounter" && !student?.source) {
+    return problem("以前の出会いブースは現在の学生IDに対応していません。第二章をご利用ください。", 409);
+  }
   const useSupabase = Boolean(getSupabaseConfig());
 
   // Retry against the latest saved lines if another screen wins a write.
@@ -623,24 +704,20 @@ async function updateStory(code: string, action: "start" | "encounter" | "finish
         final.title, usedTitles, row.visitor_name, JSON.parse(row.selections), encounters
       );
       const now = Date.now();
-      const remotionVideo = getSupabaseConfig() || env.BUCKET
-        ? { status: "pending" as const, jobId: crypto.randomUUID(), attempt: 1, updatedAt: now }
-        : undefined;
       const finalStory = JSON.stringify({
         ...final,
-        title: uniqueTitle,
-        ...(remotionVideo ? { remotionVideo } : {})
+        title: uniqueTitle
       });
       const changed = useSupabase
         ? await supabaseUpdate({ id: row.id, revision: row.revision }, {
-          final_story: finalStory, finished_at: now, video_status: "pending", revision
+          final_story: finalStory, finished_at: now, revision
         })
         : Boolean((await db().prepare(`
-          UPDATE visits SET final_story = ?, finished_at = ?, video_status = 'pending', revision = ?
+          UPDATE visits SET final_story = ?, finished_at = ?, revision = ?
           WHERE id = ? AND revision = ?
         `).bind(finalStory, now, revision, row.id, row.revision).run()).meta.changes);
       if (changed) {
-        return json({ visit: present({ ...row, final_story: finalStory, finished_at: now, video_status: "pending", revision }), result: "finished" });
+        return json({ visit: present({ ...row, final_story: finalStory, finished_at: now, revision }), result: "finished" });
       }
     } else if (student) {
       if (encounters.some((entry) => entry.code === student.code)) {
@@ -677,89 +754,11 @@ function videoScenes(row: VisitRow) {
   return clips.map((line) => line.replaceAll(row.visitor_name || "来場者", "主人公"));
 }
 
-async function markVideoFailed(row: VisitRow, job: string, reason: VideoFailure = "result", retryAt: number | null = null) {
-  if (getSupabaseConfig()) {
-    await supabaseUpdate(
-      { id: row.id, video_status: "rendering", video_job: job },
-      {
-        video_status: "failed",
-        video_job: `${VIDEO_FAILED}:${reason}`,
-        video_started: retryAt,
-        revision: row.revision + (job.startsWith(VIDEO_RESERVATION_PREFIX) ? 2 : 1)
-      }
-    );
-    return;
-  }
-  await db().prepare(`
-    UPDATE visits SET video_status = 'failed', video_job = ?, video_started = ?, revision = revision + 1
-    WHERE id = ? AND video_status = 'rendering' AND video_job = ?
-  `).bind(`${VIDEO_FAILED}:${reason}`, retryAt, row.id, job).run();
-}
-
-function videoProblem(message: string, status: number, retryAt: number | null) {
-  const response = problem(message, status);
-  if (retryAt) response.headers.set("Retry-After", String(Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))));
-  return response;
-}
-
-async function generateVideo(code: string) {
-  const row = await lookup(code);
-  if (!row) return unknownVisit();
-  if (!row.final_story) return problem("物語を仕上げてから動画をつくってください。", 409);
-  const apiKey = env.AGNES_API_KEY?.trim();
-  const status = videoStatus(row);
-  if (!apiKey || status === "unavailable") return problem("AI動画の設定が必要です。", 503);
-  if (status !== "pending" && status !== "failed") return json({ visit: present(row) });
-  if (row.video_job?.startsWith(VIDEO_FAILED + ":") && row.video_started && row.video_started > Date.now()) {
-    return videoProblem("Agnesが指定した待ち時間が終わると、再試行できます。", 429, row.video_started);
-  }
-
-  // Reserve before contacting the provider so the booth and phone share one request.
-  const reservation = VIDEO_RESERVATION_PREFIX + crypto.randomUUID();
-  const reservedAt = Date.now() + VIDEO_LEASE_MS;
-  const claimed = getSupabaseConfig()
-    ? await supabaseUpdate({ id: row.id, revision: row.revision }, {
-      video_status: "rendering", video_job: reservation, video_started: reservedAt, revision: row.revision + 1
-    })
-    : Boolean((await db().prepare(`
-      UPDATE visits SET video_status = 'rendering', video_job = ?, video_started = ?, revision = revision + 1
-      WHERE id = ? AND revision = ?
-    `).bind(reservation, reservedAt, row.id, row.revision).run()).meta.changes);
-  if (!claimed) return readVisit(code);
-
-  let id: string;
-  try {
-    id = await submitVideo(apiKey, row.genre, videoScenes(row));
-  } catch (error) {
-    const reason = error instanceof VideoProviderError ? error.reason : "result";
-    const status = error instanceof VideoProviderError ? error.status : null;
-    const retryAt = error instanceof VideoProviderError ? error.retryAt : null;
-    console.error("agnes_video_submit_failed", { status, reason, retryAt });
-    await markVideoFailed(row, reservation, reason, retryAt);
-    return videoProblem(VIDEO_FAILURE_MESSAGES[reason],
-      reason === "credits" ? 402 : status === 429 || reason === "limit" ? 429 : reason === "capacity" ? 503 : 502,
-      retryAt);
-  }
-  if (getSupabaseConfig()) {
-    await supabaseUpdate({ id: row.id, video_job: reservation }, {
-      video_job: VIDEO_JOB_PREFIX + id, video_started: Date.now() + VIDEO_POLL_MS,
-      revision: row.revision + 2
-    });
-  } else {
-    await db().prepare(`
-      UPDATE visits SET video_job = ?, video_started = ?, revision = revision + 1
-      WHERE id = ? AND video_job = ?
-    `).bind(VIDEO_JOB_PREFIX + id, Date.now() + VIDEO_POLL_MS, row.id, reservation).run();
-  }
-  return readVisit(code);
-}
-
 export async function changeVisit(request: Request, code: string) {
   const input = await request.json().catch(() => null) as { action?: string; studentCode?: string } | null;
   if (input?.action === "start" || input?.action === "encounter" || input?.action === "finish") {
     return updateStory(code, input.action, input.studentCode);
   }
-  if (input?.action === "generate-video") return generateVideo(code);
   if (input?.action === "generate-image") return generateIllustration(code);
   return problem("操作を確認できません。", 400);
 }
@@ -921,478 +920,6 @@ async function generateIllustration(code: string) {
   return readVisit(code);
 }
 
-async function readVideoBytes(response: Response) {
-  if (Number(response.headers.get("Content-Length")) > MAX_VIDEO_BYTES) return null;
-  const reader = response.body?.getReader();
-  if (!reader) return null;
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    length += value.byteLength;
-    if (length > MAX_VIDEO_BYTES) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-}
-
-async function storeVideo(row: VisitRow, job: string, url: string) {
-  const source = new URL(url);
-  if (source.protocol !== "https:" || source.username || source.password) throw new Error("Invalid media URL");
-  const response = await fetch(source, { redirect: "error", signal: AbortSignal.timeout(20_000) });
-  if (!response.ok) throw new Error("Could not load the video output");
-  const bytes = await readVideoBytes(response);
-  if (!bytes || bytes.length < 16 || String.fromCharCode(...bytes.subarray(4, 8)) !== "ftyp") {
-    await markVideoFailed(row, job);
-    return;
-  }
-  const key = `${VIDEO_OBJECT_PREFIX}${row.id}/${encodeURIComponent(job)}.mp4`;
-  const config = getSupabaseConfig();
-  if (config) {
-    const response = await fetchSupabase(config.url, config.key,
-      `/storage/v1/object/${VIDEO_STORAGE_BUCKET}/${encodeStoragePath(key)}`, {
-        method: "POST",
-        headers: { "Content-Type": "video/mp4", "x-upsert": "true" },
-        body: bytes
-      });
-    if (!response.ok) {
-      console.error("supabase_video_upload_failed", { status: response.status });
-      throw new Error(`Could not save video to Supabase Storage (HTTP ${response.status}).`);
-    }
-    await supabaseUpdate({ id: row.id, video_status: "rendering", video_job: job }, {
-      video_status: "ready", video_key: key, video_type: "video/mp4",
-      video_job: null, video_started: null, revision: row.revision + 1
-    });
-  } else {
-    await bucket().put(key, bytes, { httpMetadata: { contentType: "video/mp4" } });
-    await db().prepare(`
-      UPDATE visits SET video_status = 'ready', video_key = ?, video_type = 'video/mp4', video_job = NULL,
-        video_started = NULL, revision = revision + 1
-      WHERE id = ? AND video_status = 'rendering' AND video_job = ?
-    `).bind(key, row.id, job).run();
-  }
-}
-
-async function refreshVideo(row: VisitRow) {
-  const apiKey = env.AGNES_API_KEY?.trim();
-  const job = row.video_job;
-  const now = Date.now();
-  if (!apiKey || videoStatus(row) !== "rendering" || !job || job.startsWith(VIDEO_RESERVATION_PREFIX) ||
-      now < (row.video_started ?? 0)) return row;
-  // One screen polls while other readers continue to receive the saved novel.
-  const lease = now + VIDEO_LEASE_MS;
-  const claimed = getSupabaseConfig()
-    ? await supabaseUpdate({
-      id: row.id, video_status: "rendering", video_job: job, video_started: row.video_started
-    }, { video_started: lease })
-    : Boolean((await db().prepare(`
-      UPDATE visits SET video_started = ?
-      WHERE id = ? AND video_status = 'rendering' AND video_job = ? AND video_started IS ?
-    `).bind(lease, row.id, job, row.video_started).run()).meta.changes);
-  if (!claimed) return row;
-
-  try {
-    const result = await getVideoResult(apiKey, job.slice(VIDEO_JOB_PREFIX.length));
-    if (result.status === "failed") await markVideoFailed(row, job);
-    if (result.status === "ready") await storeVideo(row, job, result.url);
-  } catch (error) {
-    if (error instanceof VideoProviderError && [400, 401, 403, 404, 410].includes(error.status)) {
-      await markVideoFailed(row, job, error.reason);
-    }
-    // Keep the provider ID after a connection error. The next check can resume the same job.
-  } finally {
-    if (getSupabaseConfig()) {
-      await supabaseUpdate({ id: row.id, video_job: job, video_started: lease }, {
-        video_started: Date.now() + VIDEO_POLL_MS
-      });
-    } else {
-      await db().prepare(`
-        UPDATE visits SET video_started = ? WHERE id = ? AND video_job = ? AND video_started = ?
-      `).bind(Date.now() + VIDEO_POLL_MS, row.id, job, lease).run();
-    }
-  }
-  return (await lookup(row.code)) ?? row;
-}
-
-function byteRange(header: string, size: number) {
-  const match = header.match(/^bytes=(\d*)-(\d*)$/);
-  if (!match || (!match[1] && !match[2])) return null;
-  if (!match[1]) {
-    const suffix = Math.min(Number(match[2]), size);
-    return suffix > 0 ? { offset: size - suffix, length: suffix } : null;
-  }
-  const offset = Number(match[1]);
-  const end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
-  return offset < size && end >= offset ? { offset, length: end - offset + 1 } : null;
-}
-
-async function readPrivateVideoObject(request: Request, key: string, contentType: string, filename: string) {
-  const config = getSupabaseConfig();
-  if (config) {
-    const url = `/storage/v1/object/authenticated/${VIDEO_STORAGE_BUCKET}/${encodeStoragePath(key)}`;
-    const headers = new Headers();
-    const rangeHeader = request.headers.get("Range");
-    if (rangeHeader) headers.set("Range", rangeHeader);
-    const response = await fetchSupabase(config.url, config.key, url, {
-      method: request.method === "HEAD" ? "HEAD" : "GET",
-      headers
-    });
-    if (!response.ok) {
-      console.error("supabase_video_read_failed", { status: response.status });
-      return problem(response.status === 404 ? "動画を開けませんでした。" : "動画ストレージに接続できませんでした。",
-        response.status === 404 ? 404 : 502);
-    }
-    const responseHeaders = new Headers(response.headers);
-    responseHeaders.set("Cache-Control", "private, no-store");
-    responseHeaders.set("X-Content-Type-Options", "nosniff");
-    if (new URL(request.url).searchParams.has("download")) {
-      responseHeaders.set("Content-Disposition", `attachment; filename="${filename}"`);
-    }
-    return new Response(response.body, { status: response.status, headers: responseHeaders });
-  }
-  const meta = await bucket().head(key);
-  if (!meta) return problem("動画を開けませんでした。", 404);
-  const rangeHeader = request.headers.get("Range");
-  const range = rangeHeader ? byteRange(rangeHeader, meta.size) : null;
-  if (rangeHeader && !range) {
-    return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${meta.size}` } });
-  }
-  const object = request.method === "HEAD" ? null
-    : await bucket().get(key, range ? { range } : undefined);
-  if (!object && request.method !== "HEAD") return problem("動画を開けませんでした。", 404);
-  const headers = new Headers({
-    "Content-Type": contentType,
-    "Content-Length": String(range?.length ?? meta.size),
-    "Accept-Ranges": "bytes",
-    "Cache-Control": "private, no-store",
-    "X-Content-Type-Options": "nosniff"
-  });
-  if (range) headers.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${meta.size}`);
-  if (new URL(request.url).searchParams.has("download")) {
-    headers.set("Content-Disposition", `attachment; filename="${filename}"`);
-  }
-  return new Response(object?.body ?? null, { status: range ? 206 : 200, headers });
-}
-
-export async function readVideo(request: Request, code: string) {
-  const row = await lookup(code);
-  if (!row?.video_key || !row.video_type) return problem("動画はまだ準備中です。", 404);
-  const extension = row.video_type === "video/mp4" ? "mp4" : "webm";
-  return readPrivateVideoObject(request, row.video_key, row.video_type, `monogatari-${code}.${extension}`);
-}
-
-export async function readRemotionVideo(request: Request, code: string) {
-  const row = await lookup(code);
-  return readRemotionVideoForRow(request, row);
-}
-
-export async function readBookRemotionVideo(request: Request, id: string) {
-  const row = await lookupById(id);
-  return readRemotionVideoForRow(request, row);
-}
-
-async function readRemotionVideoForRow(request: Request, row: VisitRow | null) {
-  if (!row?.final_story) return problem("Remotion動画はまだ準備できていません。", 404);
-  const saved = JSON.parse(row.final_story) as SavedFinalStory;
-  const key = saved.remotionVideo?.key;
-  if ((saved.remotionVideo?.status !== "completed" && saved.remotionVideo?.status !== "ready") ||
-      typeof key !== "string" || !key.startsWith(`${REMOTION_VIDEO_PREFIX}${row.id}/`)) {
-    return problem("Remotion動画はまだ準備できていません。", 404);
-  }
-  return readPrivateVideoObject(request, key, "video/mp4", `remotion-${row.id}.mp4`);
-}
-
-export async function readRemotionStatus(code: string) {
-  const row = await lookup(code);
-  if (!row) return unknownVisit();
-  const visit = present(row);
-  return json({
-    status: visit.remotionVideoStatus,
-    message: visit.remotionVideoMessage,
-    attempt: visit.remotionVideoAttempt,
-    videoUrl: visit.remotionVideoUrl,
-  });
-}
-
-export async function requestRemotionVideo(request: Request, code: string) {
-  const input = await request.json().catch(() => null) as { retry?: boolean } | null;
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const row = await lookup(code);
-    if (!row) return unknownVisit();
-    if (!row.final_story) return problem("物語を仕上げてからRemotion動画を生成してください。", 409);
-    if (!getSupabaseConfig() && !env.BUCKET) return problem("動画ストレージの設定が必要です。", 503);
-
-    const saved = JSON.parse(row.final_story) as SavedFinalStory;
-    const previous = saved.remotionVideo;
-    const now = Date.now();
-    const expired = previous?.status === "rendering" && (previous.leaseUntil ?? 0) <= now;
-    if (previous?.status === "ready" ||
-        (previous?.status === "completed" && previous.key?.startsWith(`${REMOTION_VIDEO_PREFIX}${row.id}/`))) {
-      return json({ visit: present(row) });
-    }
-    if ((previous?.status === "pending" || (previous?.status === "rendering" && !expired)) ||
-        (previous?.status === "failed" && input?.retry !== true)) {
-      return json({ visit: present(row) });
-    }
-
-    const remotionVideo: RemotionVideoState = {
-      status: "pending",
-      jobId: crypto.randomUUID(),
-      attempt: (previous?.attempt ?? 0) + 1,
-      updatedAt: now,
-    };
-    const next = { ...saved, remotionVideo };
-    if (await writeFinalStory(row, next)) {
-      return json({
-        visit: present({
-          ...row,
-          final_story: JSON.stringify(next),
-          revision: row.revision + 1,
-        })
-      });
-    }
-  }
-  return problem("動画の依頼が重なりました。少し待ってから再試行してください。", 409);
-}
-
-function remotionWorkerAuthorized(request: Request) {
-  const expected = env.REMOTION_WORKER_SECRET?.trim();
-  const authorization = request.headers.get("Authorization");
-  if (expected) return authorization === `Bearer ${expected}`;
-  const hostname = new URL(request.url).hostname;
-  return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1";
-}
-
-function remotionStoryData(row: VisitRow, saved: SavedFinalStory) {
-  const original = JSON.parse(row.original) as Original | null;
-  const drafts = JSON.parse(row.drafts) as Draft[];
-  const encounters = JSON.parse(row.encounters) as Student[];
-  const hasCover = saved.illustration?.status === "ready" &&
-    saved.illustration.key?.startsWith(IMAGE_OBJECT_PREFIX);
-  return buildVisitorVideoData({
-    visitorId: row.code,
-    original,
-    drafts,
-    encounters,
-    story: saved,
-    coverImage: hasCover ? `/api/visits/${row.code}/image` : null,
-  });
-}
-
-export async function claimRemotionJob(request: Request) {
-  if (!remotionWorkerAuthorized(request)) return problem("動画レンダーワーカーの認証に失敗しました。", 401);
-  const groups = await Promise.all((["pending", "rendering"] as const).map(async (status) => {
-    const pattern = `"remotionVideo":{"status":"${status}"`;
-    return getSupabaseConfig()
-      ? supabaseRows<VisitRow>("visits", new URLSearchParams({
-        select: "*", final_story: `like.*${pattern}*`, order: "finished_at.asc", limit: "10",
-      }))
-      : db().prepare("SELECT * FROM visits WHERE final_story LIKE ? ORDER BY finished_at ASC LIMIT 10")
-        .bind(`%${pattern}%`).all<VisitRow>().then(({ results }) => results);
-  }));
-  const candidates = groups.flat().sort((left, right) => (left.finished_at ?? 0) - (right.finished_at ?? 0));
-
-  for (const candidate of candidates) {
-    if (!candidate.final_story) continue;
-    const saved = JSON.parse(candidate.final_story) as SavedFinalStory;
-    const queued = saved.remotionVideo;
-    if (!queued?.jobId) continue;
-    const now = Date.now();
-    const expired = queued.status === "rendering" && (queued.leaseUntil ?? 0) <= now;
-    if ((!expired && queued.status !== "pending") || (queued.retryAt ?? 0) > now) continue;
-    if (expired && (queued.attempt ?? 1) >= REMOTION_MAX_ATTEMPTS) {
-      await writeFinalStory(candidate, { ...saved, remotionVideo: {
-        status: "failed", attempt: queued.attempt, updatedAt: now, message: REMOTION_WORKER_FAILURE,
-      } });
-      continue;
-    }
-    const leaseId = crypto.randomUUID();
-    const jobId = expired ? crypto.randomUUID() : queued.jobId;
-    const next = {
-      ...saved,
-      remotionVideo: {
-        status: "rendering" as const,
-        jobId,
-        attempt: (queued.attempt ?? 1) + Number(expired),
-        leaseId,
-        startedAt: now,
-        updatedAt: now,
-        leaseUntil: now + REMOTION_LEASE_MS,
-      },
-    };
-    if (!await writeFinalStory(candidate, next)) continue;
-    const claimed = {
-      ...candidate,
-      final_story: JSON.stringify(next),
-      revision: candidate.revision + 1,
-    };
-    return json({
-      job: {
-        visitorCode: candidate.code,
-        jobId,
-        leaseId,
-        storyData: remotionStoryData(claimed, next),
-      }
-    });
-  }
-  return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
-}
-
-async function updateRemotionJob(
-  code: string,
-  jobId: string,
-  leaseId: string,
-  update: (state: RemotionVideoState) => RemotionVideoState
-) {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const row = await lookup(code);
-    if (!row?.final_story) return null;
-    const saved = JSON.parse(row.final_story) as SavedFinalStory;
-    const current = saved.remotionVideo;
-    if (current?.status !== "rendering" || current.jobId !== jobId || current.leaseId !== leaseId) return null;
-    const next = { ...saved, remotionVideo: update(current) };
-    if (await writeFinalStory(row, next)) {
-      return {
-        row: { ...row, final_story: JSON.stringify(next), revision: row.revision + 1 },
-        saved: next,
-      };
-    }
-  }
-  return null;
-}
-
-export async function heartbeatRemotionJob(request: Request, code: string) {
-  if (!remotionWorkerAuthorized(request)) return problem("動画レンダーワーカーの認証に失敗しました。", 401);
-  const input = await request.json().catch(() => null) as { jobId?: string; leaseId?: string } | null;
-  if (!input || !UUID.test(input.jobId ?? "") || !UUID.test(input.leaseId ?? "")) {
-    return problem("動画ジョブの識別情報を確認できません。", 400);
-  }
-  const updated = await updateRemotionJob(code, input.jobId!, input.leaseId!, (current) => ({
-    ...current,
-    leaseUntil: Date.now() + REMOTION_LEASE_MS,
-    updatedAt: Date.now(),
-  }));
-  return updated
-    ? json({ status: "rendering" })
-    : problem("この動画ジョブは期限切れか、すでに更新されています。", 409);
-}
-
-export async function failRemotionJob(request: Request, code: string) {
-  if (!remotionWorkerAuthorized(request)) return problem("動画レンダーワーカーの認証に失敗しました。", 401);
-  const input = await request.json().catch(() => null) as { jobId?: string; leaseId?: string; retryable?: boolean } | null;
-  if (!input || !UUID.test(input.jobId ?? "") || !UUID.test(input.leaseId ?? "")) {
-    return problem("動画ジョブの識別情報を確認できません。", 400);
-  }
-  const updated = await updateRemotionJob(code, input.jobId!, input.leaseId!, (current) => {
-    const attempt = current.attempt ?? 1;
-    const now = Date.now();
-    return input.retryable !== false && attempt < REMOTION_MAX_ATTEMPTS ? {
-      status: "pending", jobId: crypto.randomUUID(), attempt: attempt + 1,
-      updatedAt: now, retryAt: now + 5_000 * attempt,
-    } : {
-      status: "failed", attempt, updatedAt: now, message: REMOTION_WORKER_FAILURE,
-    };
-  });
-  return updated
-    ? json({ visit: present(updated.row) })
-    : problem("この動画ジョブは期限切れか、すでに更新されています。", 409);
-}
-
-async function saveRemotionVideo(key: string, bytes: Uint8Array) {
-  const config = getSupabaseConfig();
-  if (config) {
-    const response = await fetchSupabase(config.url, config.key,
-      `/storage/v1/object/${VIDEO_STORAGE_BUCKET}/${encodeStoragePath(key)}`, {
-        method: "POST",
-        headers: { "Content-Type": "video/mp4", "x-upsert": "true" },
-        body: bytes
-      });
-    if (!response.ok) {
-      console.error("supabase_remotion_video_upload_failed", { status: response.status });
-      throw new Error("Could not save the Remotion video to Supabase Storage.");
-    }
-    return;
-  }
-  await bucket().put(key, bytes, { httpMetadata: { contentType: "video/mp4" } });
-}
-
-function completedRemotionUpload(state: RemotionVideoState | undefined, id: string, jobId: string, leaseId: string) {
-  return state?.status === "completed" && state.jobId === jobId && state.leaseId === leaseId &&
-    state.key === remotionVideoKey(id, jobId);
-}
-
-export async function uploadRemotionVideo(request: Request, code: string) {
-  if (!remotionWorkerAuthorized(request)) return problem("動画レンダーワーカーの認証に失敗しました。", 401);
-  const row = await lookup(code);
-  if (!row) return unknownVisit();
-  if (!row.final_story) return problem("物語を仕上げてからRemotion動画を保存してください。", 409);
-  const jobId = request.headers.get("X-Remotion-Job-Id") ?? "";
-  const leaseId = request.headers.get("X-Remotion-Lease-Id") ?? "";
-  if (!UUID.test(jobId) || !UUID.test(leaseId)) {
-    return problem("動画ジョブの識別情報を確認できません。", 400);
-  }
-  const saved = JSON.parse(row.final_story) as SavedFinalStory;
-  // The first upload may have committed even if the renderer lost its HTTP
-  // response. A retry of that exact completed job must be safe and successful.
-  if (completedRemotionUpload(saved.remotionVideo, row.id, jobId, leaseId)) {
-    return json({ visit: present(row) });
-  }
-  if (saved.remotionVideo?.status !== "rendering" ||
-      saved.remotionVideo.jobId !== jobId || saved.remotionVideo.leaseId !== leaseId) {
-    return problem("この動画ジョブは期限切れか、すでに更新されています。", 409);
-  }
-  if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "video/mp4") {
-    return problem("MP4動画を送信してください。", 415);
-  }
-  const contentLength = Number(request.headers.get("Content-Length"));
-  if (Number.isFinite(contentLength) && contentLength > MAX_VIDEO_BYTES) {
-    return problem("動画は24 MB以下にしてください。", 413);
-  }
-  const bytes = await readVideoBytes(new Response(request.body));
-  if (!bytes || bytes.length < 16 || String.fromCharCode(...bytes.subarray(4, 8)) !== "ftyp") {
-    return problem("有効なMP4動画を読み取れませんでした。", 400);
-  }
-  if (!getSupabaseConfig() && !env.BUCKET) {
-    return problem("動画ストレージの設定が必要です。", 503);
-  }
-
-  const key = remotionVideoKey(row.id, jobId);
-  try {
-    await saveRemotionVideo(key, bytes);
-  } catch (error) {
-    console.error("remotion_video_store_failed", {
-      error: error instanceof Error ? error.name : "UnknownError"
-    });
-    return problem("Remotion動画を保存できませんでした。", 502);
-  }
-
-  const updated = await updateRemotionJob(code, jobId, leaseId, (current) => ({
-    status: "completed",
-    jobId,
-    leaseId,
-    attempt: current.attempt,
-    updatedAt: Date.now(),
-    key,
-  }));
-  if (!updated) {
-    const latest = await lookup(code);
-    const video = latest?.final_story ? (JSON.parse(latest.final_story) as SavedFinalStory).remotionVideo : undefined;
-    if (latest && completedRemotionUpload(video, latest.id, jobId, leaseId)) return json({ visit: present(latest) });
-    return problem("動画は保存されましたが、訪問者への関連付けを完了できませんでした。", 409);
-  }
-  return json({ visit: present(updated.row) });
-}
-
 export async function readIllustration(request: Request, code: string) {
   const row = await lookup(code);
   return readIllustrationForRow(request, row);
@@ -1419,50 +946,8 @@ export async function readBookEdition(id: string) {
       genre: visit.genre,
       genreId: visit.genreId,
       imageUrl: hasCover ? `/api/books/${refreshed.id}/cover` : null,
-      remotionVideoStatus: visit.remotionVideoStatus,
-      remotionVideoMessage: visit.remotionVideoMessage,
-      remotionVideoUrl: visit.remotionVideoUrl ? `/api/books/${refreshed.id}/remotion-video` : null,
-      videoSections: buildVisitorVideoSections(remotionStoryData(refreshed, saved)),
     }
   });
-}
-
-export async function readBookRemotionInput(id: string) {
-  const row = await lookupById(id);
-  if (!row?.final_story) return unknownVisit();
-  const saved = JSON.parse(row.final_story) as SavedFinalStory;
-  const original = JSON.parse(row.original) as Original | null;
-  const encounters = JSON.parse(row.encounters) as Student[];
-  const hasCover = saved.illustration?.status === "ready" &&
-    saved.illustration.key?.startsWith(IMAGE_OBJECT_PREFIX);
-  return json({
-    novel: { title: saved.title, body: saved.body },
-    original: original ? { body: original.body } : null,
-    encounters: encounters.map(({ source }) => ({ source: { motif: source.motif } })),
-    coverUrl: hasCover ? `/api/books/${row.id}/cover` : null
-  });
-}
-
-export async function readVisitRemotionInput(code: string) {
-  const row = await lookup(code);
-  if (!row) return unknownVisit();
-  if (!row.final_story) return problem("物語を仕上げてからRemotion動画を生成してください。", 409);
-
-  const story = JSON.parse(row.final_story) as SavedFinalStory;
-  const original = JSON.parse(row.original) as Original | null;
-  const drafts = JSON.parse(row.drafts) as Draft[];
-  const encounters = JSON.parse(row.encounters) as Student[];
-  const hasCover = story.illustration?.status === "ready" &&
-    story.illustration.key?.startsWith(IMAGE_OBJECT_PREFIX);
-  const storyData = buildVisitorVideoData({
-    visitorId: row.code,
-    original,
-    drafts,
-    encounters,
-    story,
-    coverImage: hasCover ? `/api/visits/${row.code}/image` : null
-  });
-  return json({ storyData });
 }
 
 async function readIllustrationForRow(request: Request, row: VisitRow | null) {
@@ -1472,7 +957,10 @@ async function readIllustrationForRow(request: Request, row: VisitRow | null) {
   if (saved.illustration?.status !== "ready" || !key?.startsWith(IMAGE_OBJECT_PREFIX)) {
     return problem("挿絵はまだ準備できていません。", 404);
   }
+  return readIllustrationObject(request, key);
+}
 
+async function readIllustrationObject(request: Request, key: string) {
   const config = getSupabaseConfig();
   if (config) {
     const response = await fetchSupabase(config.url, config.key,
@@ -1484,6 +972,7 @@ async function readIllustrationForRow(request: Request, row: VisitRow | null) {
       return problem(response.status === 404 ? "挿絵を開けませんでした。" : "画像ストレージに接続できませんでした。",
         response.status === 404 ? 404 : 502);
     }
+
     const headers = new Headers(response.headers);
     headers.set("Content-Type", "image/jpeg");
     headers.set("Cache-Control", "private, no-store");
@@ -1503,4 +992,83 @@ async function readIllustrationForRow(request: Request, row: VisitRow | null) {
       "X-Content-Type-Options": "nosniff"
     }
   });
+}
+
+export async function readSecondChapterImage(request: Request, code: string) {
+  const row = await lookup(code);
+  if (!row?.second_chapter) return unknownVisit();
+  const chapter = JSON.parse(row.second_chapter) as SecondChapter;
+  const key = chapter.illustration?.key;
+  if (chapter.illustration?.status !== "ready" || !key?.startsWith(`${IMAGE_OBJECT_PREFIX}${row.id}/`)) {
+    return problem("表紙はまだ準備できていません。", 404);
+  }
+  return readIllustrationObject(request, key);
+}
+
+async function updateChapterIllustration(code: string, job: string, updates: Partial<Illustration>) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const row = await lookup(code);
+    if (!row?.second_chapter) return false;
+    const chapter = JSON.parse(row.second_chapter) as SecondChapter;
+    if (chapter.illustration?.job !== job) return false;
+    if (await writeSecondChapter(row, {
+      ...chapter, illustration: { ...chapter.illustration, ...updates, job }
+    })) return true;
+  }
+  return false;
+}
+
+export async function generateSecondChapterImage(code: string) {
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const apiToken = env.CLOUDFLARE_API_TOKEN?.trim();
+  if (!accountId || !apiToken || (!getSupabaseConfig() && !env.BUCKET)) {
+    return problem("Cloudflare Workers AIと画像ストレージの設定が必要です。", 503);
+  }
+  let reservation: { row: VisitRow; chapter: SecondChapter; job: string } | null = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const row = await lookup(code);
+    if (!row?.second_chapter) return problem("先に小説を完成させてください。", 409);
+    const chapter = JSON.parse(row.second_chapter) as ChapterState;
+    if (isChapterGeneration(chapter)) return problem("先に小説の生成が完了するまでお待ちください。", 409);
+    const state = presentChapter(row, chapter);
+    if (state.imageStatus === "ready" || state.imageStatus === "rendering") return json({ chapter: state });
+    if (!state.imageRetryable) return problem(state.imageMessage ?? "再試行できません。", 409);
+    const job = crypto.randomUUID();
+    if (await writeSecondChapter(row, { ...chapter, illustration: { status: "rendering", job, started: Date.now() } })) {
+      reservation = { row, chapter, job };
+      break;
+    }
+  }
+  if (!reservation) return problem("ほかの画面で更新中です。もう一度お試しください。", 409);
+  const { row, chapter, job } = reservation;
+  let bytes: Uint8Array;
+  try {
+    bytes = await generateNovelImage(accountId, apiToken, buildIllustrationPrompt({
+      genre: genres[chapter.genreId as keyof typeof genres][0], title: chapter.title,
+      body: chapter.sections.join("\n\n"), selections: JSON.parse(row.selections),
+      visitorName: row.visitor_name, studentNames: [chapter.studentName], sceneLines: chapter.sections
+    }));
+  } catch (error) {
+    const failure = imageFailure(error);
+    if (!await updateChapterIllustration(code, job, { status: "failed", message: failure.message, retryable: failure.retryable })) {
+      console.error("second_chapter_image_state_save_failed");
+    }
+    return problem(failure.message, failure.status);
+  }
+  const key = `${IMAGE_OBJECT_PREFIX}${row.id}/${job}.jpg`;
+  try {
+    await saveIllustration(key, bytes);
+  } catch (error) {
+    console.error("second_chapter_image_store_failed", { error: error instanceof Error ? error.name : "UnknownError" });
+    const message = "画像は生成されましたが保存できませんでした。管理者にお問い合わせください。";
+    await updateChapterIllustration(code, job, { status: "failed", message, retryable: false });
+    return problem(message, 502);
+  }
+  if (!await updateChapterIllustration(code, job, { status: "ready", key, message: undefined, retryable: false })) {
+    console.error("second_chapter_image_state_save_failed");
+    return problem("画像の保存を確認できませんでした。管理者にお問い合わせください。", 503);
+  }
+  const latest = await lookup(code);
+  if (!latest?.second_chapter) return problem("小説の読み込みに失敗しました。", 503);
+  return json({ chapter: presentChapter(latest, JSON.parse(latest.second_chapter) as SecondChapter) });
 }

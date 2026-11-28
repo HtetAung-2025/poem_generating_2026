@@ -10,11 +10,11 @@ For the 2026-11-24 live and code-verified working-status audit, see [docs/curren
 
 1. Install [Node.js 24 LTS](https://nodejs.org/en/download) for your Mac.
 2. Unzip the download and open `Start.command` inside `Novel-for-Mac`. The first run downloads dependencies and creates the local database.
-3. Keep Terminal open and go to [http://127.0.0.1:8787](http://127.0.0.1:8787) after the server is ready. The website and Remotion video worker start together. Press **Control-C** in Terminal to stop both.
+3. Keep Terminal open and go to [http://127.0.0.1:8787](http://127.0.0.1:8787) after the server is ready. Press **Control-C** in Terminal to stop the website.
 
-You can also open Terminal in the extracted folder and run `bash Start.command`. To open the bookshelf, choose **出会いブース**. Choose **学生ブース** to see the QR codes for all 60 student booths.
+You can also open Terminal in the extracted folder and run `bash Start.command`. Use **受付・来場者** to create an ID and **第二章** to make a booklet.
 
-This copy starts with an empty local bookshelf. Novels and generated videos are stored on this Mac under `.wrangler/state` in the project folder. Keep that directory to retain them across restarts. The server listens on this Mac and lets you try the full novel flow in one browser. A phone needs a shared HTTPS deployment to use its own camera and reach the same app.
+This copy starts with an empty local bookshelf. Novels and generated illustrations are stored on this Mac under `.wrangler/state` in the project folder. Keep that directory to retain them across restarts. The server listens on this Mac and lets you try the full novel flow in one browser. A phone needs a shared HTTPS deployment to use its own camera and reach the same app.
 
 ## Deploy the website to Vercel
 
@@ -28,20 +28,18 @@ Add these server-side environment variables in **Vercel → Project Settings →
 | --- | --- | --- |
 | `SUPABASE_URL` | Yes | Supabase project URL |
 | `SUPABASE_SECRET_KEY` | Yes | Server-side Supabase secret key |
-| `GEMINI_API_KEY` | No | Gemini story generation; templates are the fallback |
-| `GEMINI_MODEL` | No | Gemini model override |
+| `GEMINI_API_KEY` | For 第二章 | Gemini story generation; the older booth uses templates as a fallback |
+| `GEMINI_MODEL` | As needed | Gemini model available to your API key |
 | `STUDENT_ADMIN_PASSWORD` | For admin use | At least 16 characters |
-| `REMOTION_WORKER_SECRET` | For video rendering | Secret shared with the separate Mac renderer |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | For illustrations | Workers AI credentials |
-| `AGNES_API_KEY` | For Agnes video | Agnes API credential |
 
 Never add `NEXT_PUBLIC_` to server credentials. Apply the migrations in `supabase/migrations/` and configure the existing public genre bucket and private media buckets in the same Supabase project. The optional integrations remain disabled when their variables are absent.
 
-After deployment, verify `/api/genres` and `/api/students`, then create and finish a test visit. Remotion cannot render inside Vercel's request functions; run the Mac worker separately with `NOVEL_API_URL` pointing to the Vercel URL and the same `REMOTION_WORKER_SECRET`.
+After deployment, verify `/api/genres` and `/api/students`, then create and finish a test visit.
 
 ## Deploy the website to Cloudflare Workers
 
-The production website uses Supabase for its database and saved media. The Mac Remotion renderer remains a separate process. Use a **Worker** connected to the GitHub repository; the local `wrangler.local.json` is not a production deployment configuration.
+The production website uses Supabase for its database and saved illustrations. Use a **Worker** connected to the GitHub repository; the local `wrangler.local.json` is not a production deployment configuration.
 
 Commit and push the production configuration before creating the application. In **Workers & Pages → Create application**, connect GitHub and select `HtetAung-2025/Novel-for-Mac`. Use these settings:
 
@@ -61,31 +59,18 @@ Configure the following under the deployed Worker's **Settings → Variables & S
 | --- | --- |
 | `SUPABASE_URL` | Existing Supabase project URL; required for this production setup |
 | `SUPABASE_SECRET_KEY` | Existing server-side Supabase key; required |
-| `GEMINI_API_KEY` | Enables Gemini writing; templates remain the fallback |
-| `REMOTION_WORKER_SECRET` | A long private value, identical in Cloudflare and the Mac renderer's `.dev.vars` |
+| `GEMINI_API_KEY` | Required for 第二章; enables Gemini writing in the older booth |
+| `GEMINI_MODEL` | Optional model override; use a model available to your API key |
 | `STUDENT_ADMIN_PASSWORD` | Enables staff editing; at least 16 characters |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Optional illustration generation |
-| `AGNES_API_KEY` | Optional 12-second AI video generation |
 
 Keep the existing Supabase tables and storage buckets. Do not commit `.dev.vars` or put server credentials in `NEXT_PUBLIC_*` settings. After deployment, verify `/api/genres`, `/api/students`, and one full visitor flow before sharing the URL with visitors.
 
-To render videos for the deployed website, stop the local app's automatic renderer, keep the same `REMOTION_WORKER_SECRET` in the Mac's `.dev.vars`, and start a standalone renderer pointed at the actual deployed URL:
-
-```sh
-NOVEL_API_URL=https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev npm run remotion:worker
-```
-
-Keep this Terminal and the Mac running while exports are queued. The cloud website serves previews independently of this Mac process, but MP4 exports require the renderer. This setup does not add cloud rendering or establish capacity for 400 simultaneous visitors; benchmark the event's expected workload separately.
-
-## Optional video setup
-
-The local novel flow runs without an API key. This version uses Agnes Video 2.5 Flash for 12-second AI videos. To enable it, copy `.dev.vars.example` to `.dev.vars` in this folder, set `AGNES_API_KEY` in that file, and restart. Use an Agnes account eligible for the free trial if you want to stay within that offer. Acceptance and generation time depend on Agnes.
-
 ## Optional Supabase storage
 
-The app uses local D1 and R2 storage by default. To store student records, visitor records, novels, generated videos, and genre backgrounds in Supabase:
+The app uses local D1 and R2 storage by default. To store student records, visitor records, novels, and genre backgrounds in Supabase:
 
-1. In the Supabase project, open **SQL Editor**, run `supabase/migrations/0001_novel.sql`, and wait for it to finish. This creates private tables and a private video bucket.
+1. In the Supabase project, open **SQL Editor**, run `supabase/migrations/0001_novel.sql`, and wait for it to finish. This creates private tables and a legacy private video bucket.
 2. Copy `.dev.vars.example` to `.dev.vars` if you have not already. Set `SUPABASE_URL` to the project URL and `SUPABASE_SECRET_KEY` to a server-side **secret** API key. Keep the secret out of browser code and chat.
 3. Restart the app. Preview the local-data migration with `npm run supabase:migrate:dry-run`, then run `npm run supabase:migrate` to copy students, visitors, novels, and videos from `.wrangler/state`.
 
@@ -96,11 +81,11 @@ To load the 12 genres and their 240 WebP backgrounds from Supabase, run `supabas
 
 ## Optional Gemini story scripts
 
-Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in `.dev.vars`. The default model is `gemini-2.5-flash`. Gemini generates the opening at the start action, one high-school-level continuation sentence at each encounter, and the final 起承転結 text at the finish action. The server uses `主人公` instead of the visitor's name and does not send the reception code; it uses the existing rule-based story composer as fallback if Gemini is unset, times out, or returns invalid text.
+Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in `.dev.vars`. The default model is `gemini-2.5-flash`; if it is unavailable to your account, set `GEMINI_MODEL` to an available model (for example `gemini-3.1-flash-lite`). In the older booth, Gemini generates the opening at the start action, one high-school-level continuation sentence at each encounter, and the final 起承転結 text at the finish action. The server uses `主人公` instead of the visitor's name and does not send the reception code; the older booth uses the existing rule-based story composer as fallback if Gemini is unset, times out, or returns invalid text.
 
 New Gemini completions keep the opening the visitor actually read and use their accumulated draft as context. The final response must contain four prose paragraphs: 起 (setup and personal stakes), 承 (encounters and development), 転 (a seeded discovery that changes the meaning of an earlier detail), and 結 (a chosen action that resolves the emotional arc). Prompts aim for 感動 through concrete gestures, changed understanding, and a returning motif rather than sudden tragedy or an explained moral. The final manuscript remains 140–300 characters, including punctuation and excluding whitespace/title; the template fallback also separates these four stages. Existing completed novels are unchanged. Narrative and emotional quality still need human review of new generations.
 
-For Vercel, add `GEMINI_API_KEY` as a secret environment variable for Production and redeploy. Without it, or if Gemini fails or returns invalid text, the app uses the rule-based fallback instead of the Gemini prompt. The revised prompt applies to newly generated stories; previously completed novels are not rewritten.
+For Vercel, add `GEMINI_API_KEY` as a secret environment variable for Production, configure an available `GEMINI_MODEL` if necessary, and redeploy. The older booth uses the rule-based fallback if Gemini fails. 第二章 instead displays an error and does not save a template. Previously completed novels are not rewritten.
 
 Never expose the Gemini API key in browser code or in `NEXT_PUBLIC_*` variables.
 
@@ -110,65 +95,23 @@ Completed novels can generate one illustration after someone presses the button.
 
 To enable it, add `CLOUDFLARE_ACCOUNT_ID` and a server-side `CLOUDFLARE_API_TOKEN` with Workers AI access to `.dev.vars`. Do not put the token in browser code or share it in chat. If using Supabase, run `supabase/migrations/0002_novel_images.sql` in the project's SQL Editor to create the private image bucket. Local mode uses the existing R2 bucket. Only anonymized story text and the selected profile traits are sent to Cloudflare; visitor names and reception codes are not included. Generated images are stored privately with the novel.
 
-Staff can edit student profiles at `/admin/students`. Set `STUDENT_ADMIN_PASSWORD` in `.dev.vars` to a private password of at least 16 characters. The staff page requires this password to view and update student records; it is held in page memory only. Each student can have one selection in each of the four existing categories. Their selections appear on the student ID and shape encounter drafts and completed novels.
+Staff can edit student profiles at `/admin/students`. Set `STUDENT_ADMIN_PASSWORD` in `.dev.vars` to a private password of at least 16 characters. The staff page requires this password to view and update student records; it is held in page memory only. Student profiles use the four categories and choices in the design PDF; visitor profiles retain their existing choices. Saving a student's actual answers removes their temporary-data marker.
 
-The Mac copy uses the current React and TypeScript site. Video generation still requires `AGNES_API_KEY`; Supabase stores completed videos but does not generate them.
+## 第二章：小冊子
 
-## Independent Remotion typography test
+受付で呼び名と4項目を選んでIDを作成し、表示されたQRコードを撮影するか受付コードを控えます。受付では小説作成に進みません。次の来場者には「別の来場者のIDをつくる」を使います。ナビゲーションの「第二章」でQRコードまたは受付コードを読み取り、12ジャンルから選びます。同じ端末で試す場合はID画面の「この端末で第二章を開く」も使えます。
 
-The Remotion compositions are separate from the exhibition features. Start the preview with `npm run remotion:studio` and select `VerticalMinimal`, `VerticalCinematic`, or `VerticalEmotional`. All three use the reusable `VerticalTypography` component, Japanese vertical writing, and responsive text sizing to keep long and short lines within the canvas. Render all three 15-second, 1080 × 1920, 30 FPS previews with `npm run remotion:render`; their MP4s are saved as `outputs/remotion-vertical-minimal.mp4`, `outputs/remotion-vertical-cinematic.mp4`, and `outputs/remotion-vertical-emotional.mp4`.
+4項目を登録済みの学生だけを対象に、来場者と学生の異なる選択肢を対応づけた特徴と選択ジャンルをもとに3人を推薦します。候補には学生の名前と推薦理由を表示します。3人に満たない場合は、スタッフが学生情報を登録してください。1人を選ぶと、Geminiが選択した特徴とジャンルに基づき、起承転結と題名のある140字以内の掌編を作成します。改行も字数に含みます。長すぎる場合は一度再生成します。APIキーと利用可能なモデルが必要で、利用料金が発生する場合があります。Geminiにはジャンルと選択肢のラベルのみを送り、来場者や学生の名前、IDは送りません。生成に失敗した場合はエラーを表示し、テンプレートを代わりに保存しません。第二章は来場者IDごとに1作品で、保存済みの作品は変更しないため、新しく試すには別のIDが必要です。
 
-To preview the four-scene, 15-second vertical-typography composition, select `NovelStory` in Remotion Studio. To render a completed novel already saved by the exhibition app, start the app with `npm start`, get its ID from `/api/books`, then run `npm run remotion:render:novel -- --book-id <id>`. The renderer reads only the stored manuscript, opening, encounter motifs, and saved cover through a read-only app API, derives four sections, and passes them as Remotion input props; it does not call Gemini, poll video generation, or alter the novel. Set `NOVEL_API_URL` if the app runs at a different origin. The MP4 is saved to `outputs/remotion-novel-<id-prefix>.mp4` by default; use `--output <path>` to choose another location. Missing cover art is skipped, and incomplete manuscript sections are left empty rather than invented.
+学生60人分の回答は現在すべて仮データです。テスト時は第二章の「デモモード」をオンにすると、仮プロフィールも推薦に含まれます。仮の候補と作品には表示が付きます。1つのIDには1作品が保存されるため、試作用IDを使い、本番では実際の回答を登録してデモモードをオフにしてください。スタッフ用の学生プロフィール画面で実際の回答を保存すると、仮データの表示が解除されます。
 
-`npm run remotion:render:story -- --book-id <id>` is an alias for the saved-novel renderer; no sample visitor or novel text is embedded in the dynamic composition.
+完成画面では縦書きの本文が順に現れます。「全文を表示」で演出を省略でき、端末の視差効果を減らす設定にも対応します。表紙画像は料金の注意を確認してから生成します。印刷には表紙画像が必要です。A4横、両面印刷、短辺とじ、倍率100%を選び、中央で二つ折りにしてください。プリンターによって両面の向きが異なるため、本番前に試し刷りしてください。完成画面には、小説を選んだ学生のところに持っていく案内も表示されます。
 
-Visitor videos select four distinct excerpts from the completed manuscript, in story order. The encounter scene uses the visitor's novel wording rather than a student's shared presentation or profile labels. The 3/4/5/3-second scenes show up to 28/36/42/28 characters; an ellipsis marks an abbreviated quotation. The complete saved novel is unchanged. Existing MP4s retain their original text; the updated selection applies to new renders.
+ローカル環境は `Start.command` が新しいD1マイグレーションを適用します。Supabaseを使用する場合は、アプリの `SUPABASE_URL` と同じプロジェクトのSQL Editorで [`0004_second_chapter.sql`](supabase/migrations/0004_second_chapter.sql) を実行してください。表紙生成用の `0002_novel_images.sql` とCloudflare Workers AIの設定も確認してください。既存の小説や画像は削除されません。
 
-In the bookshelf, select a book and press **小説を開く** to read its complete novel and watch its saved Remotion video directly below it. The player supports playback controls and download. If the video is queued or rendering, this section refreshes its status until it is ready. Books without a saved video show a short availability message. `/api/books/{id}/remotion-video` streams the book's saved private MP4 with range and HEAD support, using the book ID without exposing its visitor reception code. Opening a saved book does not submit or poll AI generation.
+## 以前の体験について
 
-On the completed-story page and in the bookshelf, **今すぐ物語動画を見る** opens an interactive browser preview while the downloadable MP4 is being prepared. The preview uses the saved manuscript, the same four excerpts and animation as the renderer, and the saved cover if available. It loads only when requested and does not call an AI or rendering service. A preview is playback, not an MP4 export; the download becomes available after the background worker saves the file. Visitors can leave the page and collect the saved video from the bookshelf later. The Mac and app must remain running for background exports.
-
-Visitor Remotion jobs are queued from the completed-story page. `Start.command`, `npm start`, and `npm run dev` automatically start the website and its Remotion worker together; a second Terminal is no longer needed. The worker connects to the same app port (8787 for `npm start`, 5173 for `npm run dev`) and stops with the app. Restarting the app also picks up existing pending jobs. The worker claims jobs, renders them locally, and uploads MP4s to the existing private `novel-videos` bucket. Requests show pending/rendering/completed/failed status in the UI, duplicate clicks reuse the same pending or active job, and failed jobs have a retry button.
-
-The worker now reuses a single bundle and one warm Chromium instance per render slot. Transient upload failures retry the same completed MP4 up to four times; repeating an upload after a lost success response is safe. Recoverable job failures retry automatically with a delay, and interrupted leases are reclaimed after expiry, up to three total render attempts. Worker process crashes restart with backoff while the website stays available. Worker-only update and upload endpoints require the configured worker secret (or localhost in local mode).
-
-Before taking a job, the worker checks both its project disk and temporary disk for at least 2 GiB free. With less space it pauses, keeps queued jobs, logs an instruction for staff, and resumes when space is available. Each job's new temporary MP4 is removed after its attempt; saved storage objects and older files in `outputs/` are retained. The shared bundle is cleaned up on normal worker shutdown. This reduces repeated setup and disk accumulation; it does not guarantee a fixed render time or eliminate provider, hardware, or network failures.
-
-The worker defaults to one video at a time and up to four parallel frames, based on available CPUs. Invisible story scenes are unmounted outside their transitions to reduce per-frame work while keeping the 1080 × 1920, 30 FPS output. To run a standalone renderer, use `npm run remotion:worker`; set `NOVEL_API_URL` if the app is not at `http://127.0.0.1:8787`. For a separately managed renderer, `npm run remotion:worker -- --workers 2 --render-concurrency 2` enables two videos at a time on a machine with enough CPU and memory. Avoid starting extra standalone workers alongside the automatic worker unless that additional load is intentional. For a deployed app, set a private `REMOTION_WORKER_SECRET` in both the app environment and worker environment; the local worker also reads this setting from `.dev.vars`.
-
-The CLI can also enqueue and wait for one visitor: `npm run remotion:render:visitor -- --visitor-id <visitor-code>`. Add `--retry` to retry a failed render. Keep the app and its automatically started worker running. Completed videos are associated with the visitor's database row using its internal UUID and a job-specific object key. The schema is unchanged; status and key are saved in the existing `final_story` JSON. The app does not send stories to Gemini or Agnes to make these Remotion videos.
-
-Earlier local performance verification, before automatic worker startup and scene pruning, on this 8-core, 16 GB Mac rendered one complete 15-second video in 118 seconds (5.55 MB). Two visitors rendered concurrently with two workers in 161 seconds total; two Remotion render processes overlapped, and each visitor received a distinct private video. Peak summed process-tree RSS was about 2.5 GiB for one render and 3.4 GiB for two; peak summed CPU was 476% and 626%, respectively. Summed RSS can count shared memory more than once. The current render time needs to be measured after restarting the updated app.
-
-Four 90-frame smoke renders also passed: 12 Japanese characters with no cover, 120 characters with a 256 × 256 cover, 900 characters with a 4096 × 4096 cover, and 260 characters with a missing-image URL. Each produced a valid MP4; the missing image did not fail the render. Six simultaneous duplicate requests reused one queued attempt. A forced renderer failure was recorded as failed, and retry attempt two completed successfully. These are local test results, not a production capacity guarantee; rerun load tests on the actual deployment and renderer before raising concurrency.
-
-Remotion currently prints a dependency warning because the app's top-level Zod is 3.25.76 while Remotion expects 4.6.7. The tested renders completed, but do not upgrade the shared Zod dependency without checking the app's existing Zod consumers.
-
-Remotion runs outside Cloudflare Workers because Workers cannot launch Chromium/FFmpeg rendering processes. Local rendering requires the worker machine to remain online. The current Worker API is suitable for local rendering, but does not itself create cloud-rendering capacity. For higher traffic, use Remotion Lambda on AWS (or a persistent container/queue worker) and keep the same claim/complete/fail API contract; provision concurrency based on measured render duration, memory, and cost. Do not assume multiple simultaneous renders are supported unless the target production renderer has been load-tested.
-
-The app has no separate visitor login: the random 10-character visitor QR code is the bearer credential for that visitor's data and video. Keep the code private; anyone who obtains another visitor's code can act as that visitor.
-
-The basic dark Japanese-text composition is `BasicJapaneseText` in Studio. Render its 1080 × 1920, 30 FPS, 15-second MP4 with `npm run remotion:render:basic`; it is saved to `outputs/remotion-basic-japanese.mp4`.
-
-## スマホと大画面で試す
-
-- **受付**で、小説に登場する呼び名と4項目を選んで「このIDにする」を押します。スマホに来場者QRと受付コードが出ます。
-- **出会いブースの1回目**では、PCで「来場者のIDを読み取る」を押し、スマホのQRを読むか受付コードを入力します。12種から決まったジャンルが先に発表され、続いてPCとスマホに縦書きの最初の一文が出ます。
-- **学生ブース**で発表を聞いたあと、スマホの「学生と出会う」から学生のQRを読みます。学生IDの入力や「デモで読み取る」も使えます。出会うたびに一文ずつ続きます。「読むところ」から、途中までの文章も読み返せます。
-- **出会いブースの2回目**では、スマホの「出会いブースで仕上げる」から同じQRを出します。PCで読み取り、スタッフが「この物語を仕上げる」を押します。訪問数を問わず仕上げられます。
-- **完成した小説**は縦書きのまま大画面に残ります。完成画面から12秒のAI動画を生成でき、できあがると「動画を見る」「動画を保存」で受け取れます。
-- **出会いの本棚**では、完成した小説の縦書きの題名を下にスクロールして探せます。題名を押すと作者とジャンルが表示され、作成時の受付コードで本文が開きます。最初の一冊ができる前は「展示見本を見る」から完成イメージを確認できます。
-- 端末が一台なら、QR画面の「この端末で出会いブースを試す」を使います。最初の一文の画面にある「学生と出会う」から、その場で読み取りやデモを試せます。
-
-最初の一文はジャンル発表の後に現れ、出会いブースで小説を開くと題名と本文が順に浮かび上がります。学生との新しい出会いでは、追加された一文が現れます。小説はそのまま縦書きで読め、端末の「視差効果を減らす」設定にも対応します。
-
-学生ブースでは K01〜K60 を選べます。K01〜K03 は発表内容付きのサンプルで、K04〜K60 は番号のブースです。
-
-| ブース | 学生ID | 原典のモチーフ |
-| --- | --- | --- |
-| 01 三浦 灯 | K01 | 消えかけた看板 |
-| 02 瀬戸 雨音 | K02 | 雨音 |
-| 03 朝倉 窓 | K03 | 夜明けに開く窓 |
+以前の小説は保存されていますが、学生の原典データを学生IDから削除したため、以前の出会いブースで新しい出会いを追加することはできません。学生IDは `/?view=students` で確認できます。
 
 ## ジャンル、原典、題名の編集
 
@@ -176,13 +119,13 @@ The basic dark Japanese-text composition is `BasicJapaneseText` in Studio. Rende
 - `public/art/genres/Novel-Genre-Backgrounds/` に各ジャンル20枚の背景画像があります。来場者コードに応じて同じ小説では同じ画像を表示し、別の来場者には別の画像を選びます。
 - `lib/plots.mjs` で各ジャンルの始まり・転換・結末と、作品の問いを表す題名を編集できます。
 - `lib/story.mjs` が、最初の一文を作り、訪ねた学生の原典をもとに一文ずつ続きを足します。仕上げでは、来場者と学生の手がかりをまとめ、結末のある一編に整えます。
-- 完成本体は題名と空白を除いて140〜300字です。AI動画では完成稿から取った3場面を架空の役者が演じます。
+- 完成本体は題名と空白を除いて140〜300字です。
 
 ## Manual startup and tests
 
 ```sh
 npm ci
-npm run build
+npm run build:local
 npm run db:local
 npm start
 ```

@@ -17,8 +17,8 @@ if [[ ! -x node_modules/.bin/wrangler ]] || ! cmp -s package-lock.json node_modu
 fi
 
 printf '\nBuilding the app and preparing the local database.\n'
-npm run build
+npm run build:local
 npm run db:local </dev/null
 
-printf '\nStarting the website and Remotion video renderer.\nOpen http://127.0.0.1:8787 after Wrangler is ready.\nLeave this window open. Press Control-C to stop both.\n\n'
+printf '\nStarting the website.\nOpen http://127.0.0.1:8787 after Wrangler is ready.\nLeave this window open. Press Control-C to stop it.\n\n'
 exec npm start

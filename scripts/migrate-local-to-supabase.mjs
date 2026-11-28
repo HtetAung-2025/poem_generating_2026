@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { students } from "../lib/story-data.mjs";
+import { temporaryStudent } from "../lib/second-chapter.mjs";
 import { fetchSupabase, supabaseJson } from "../lib/supabase-rest.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -36,25 +37,25 @@ function readLocalVisits() {
   return result[0].results;
 }
 
-function fetchLocalVideo(key) {
+function fetchLocalObject(key, maxBytes) {
   const output = execFileSync(wrangler, [
     "r2", "object", "get", `${localBucket}/${key}`,
     "--config", "wrangler.local.json",
     "--local", "--persist-to", ".wrangler/state", "--pipe"
-  ], { cwd: root, encoding: "buffer", maxBuffer: maxVideoBytes + 1024 * 1024 });
-  if (output.length > maxVideoBytes) throw new Error("A local video exceeds the 24 MiB migration limit.");
+  ], { cwd: root, encoding: "buffer", maxBuffer: maxBytes + 1024 * 1024 });
+  if (output.length > maxBytes) throw new Error("A local media object exceeds its migration size limit.");
   return output;
 }
 
-async function uploadVideo(objectKey, bytes) {
+async function uploadObject(bucketName, objectKey, bytes, contentType) {
   const response = await fetchSupabase(url, key,
-    `/storage/v1/object/${bucket}/${objectKey.split("/").map(encodeURIComponent).join("/")}`, {
+    `/storage/v1/object/${bucketName}/${objectKey.split("/").map(encodeURIComponent).join("/")}`, {
       method: "POST",
-      headers: { "Content-Type": "video/mp4", "x-upsert": "true" },
+      headers: { "Content-Type": contentType, "x-upsert": "true" },
       body: bytes
     });
   if (!response.ok) {
-    console.error("Could not migrate a video object", { status: response.status });
+    console.error("Could not migrate a media object", { status: response.status });
     throw new Error(`Supabase Storage upload failed (HTTP ${response.status}).`);
   }
 }
@@ -80,15 +81,21 @@ if (dryRun) {
 await insertMissingRows("students", students.map((student) => ({
   code: student.code,
   booth: student.booth,
-  data: student
+  data: temporaryStudent(student)
 })), "code");
 
 let migratedVideos = 0;
 for (const visit of visits) {
   if (visit.video_status === "ready" && visit.video_key?.startsWith(videoPrefix)) {
-    const bytes = fetchLocalVideo(visit.video_key);
-    await uploadVideo(visit.video_key, bytes);
+    const bytes = fetchLocalObject(visit.video_key, maxVideoBytes);
+    await uploadObject(bucket, visit.video_key, bytes, "video/mp4");
     migratedVideos++;
+  }
+  const chapter = visit.second_chapter ? JSON.parse(visit.second_chapter) : null;
+  const cover = chapter?.illustration;
+  if (cover?.status === "ready" && typeof cover.key === "string" && cover.key.startsWith(`ai-images/${visit.id}/`)) {
+    const bytes = fetchLocalObject(cover.key, 8 * 1024 * 1024);
+    await uploadObject("novel-images", cover.key, bytes, "image/jpeg");
   }
   await insertMissingRows("visits", [visit], "code");
 }

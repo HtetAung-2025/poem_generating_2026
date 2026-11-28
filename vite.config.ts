@@ -45,8 +45,8 @@ export default defineConfig(async ({ command }) => {
   const { cloudflare } = await import("@cloudflare/vite-plugin");
 
   return {
+    ...(process.env.NOVEL_LOCAL_BUILD === "1" ? { build: { emptyOutDir: false } } : {}),
     server: {
-      // The local renderer connects to this port; do not silently pick another.
       strictPort: true,
       ...(managedLinux
         ? { host: "0.0.0.0", allowedHosts: ["terminal.local"] }

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { categories } from "@/lib/story-data.mjs";
+import { studentCategories } from "@/lib/student-profiles.mjs";
 import type { Selections } from "@/lib/visit-types";
 
 const iconPaths: Record<string, ReactNode> = {
@@ -34,11 +35,11 @@ export function BrandMark({ small = false }: { small?: boolean }) {
 
 const example = ["circle", "half", "triangle", "star"];
 
-export function IdFigure({ picks, className = "" }: { picks: Selections; className?: string }) {
+export function IdFigure({ picks, className = "", student = false }: { picks: Selections; className?: string; student?: boolean }) {
   return <div className={`id-figure ${className}`} aria-hidden="true">
     <span className="id-cross id-cross-top">+</span><span className="id-cross id-cross-bottom">+</span>
     <div className="id-glyph">
-      {categories.map(({ id, choices }, index) => {
+      {(student ? studentCategories : categories).map(({ id, choices }, index) => {
         const choice = choices.find(([key]) => key === picks[id]);
         return <span key={id} data-component={id} data-shape={choice?.[2] || example[index]}
           className={`part part-${id}${choice ? "" : " part-ghost"}`}><i className={`shape shape-${choice?.[2] || example[index]}`}/></span>;

@@ -1,0 +1,389 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { build } from "esbuild";
+import { categories, demoStudents, genres, students } from "../lib/story-data.mjs";
+import { secondChapterCandidates, temporaryStudent } from "../lib/second-chapter.mjs";
+import { studentCategories, validStudentSelections } from "../lib/student-profiles.mjs";
+
+const profiles = students.slice(0, 3).map((student) => ({ ...temporaryStudent(student), selectionsTemporary: false }));
+profiles[0].selections = { motivation: "inquiry", interest: "story", action: "observant", quality: "insight" };
+
+test("the local migration preserves existing visit data", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    for (const file of ["0000_visits.sql", "0001_booth_books.sql"]) {
+      db.exec(readFileSync(new URL(`../drizzle/${file}`, import.meta.url), "utf8"));
+    }
+    db.prepare(`INSERT INTO visits (id, code, creation_key, selections, genre, original, encounters, current, final_story)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run("id", "AB23456789", "key", "{}", "human", "null", "[]", "null", '{"title":"existing"}');
+    db.exec(readFileSync(new URL("../drizzle/0002_second_chapter.sql", import.meta.url), "utf8"));
+    const visit = db.prepare("SELECT final_story, second_chapter FROM visits WHERE id = ?").get("id");
+    assert.equal(visit.final_story, '{"title":"existing"}');
+    assert.equal(visit.second_chapter, null);
+  } finally { db.close(); }
+});
+
+test("recommendations use registered profiles, rank matches, and support every genre within 140 characters", () => {
+  const visitor = demoStudents[0].selections;
+  for (const genreId of Object.keys(genres)) {
+    const result = secondChapterCandidates(visitor, genreId, profiles);
+    assert.equal(result.length, 3);
+    assert.equal(result[0].studentCode, "K01");
+    for (const candidate of result) {
+      assert.equal(candidate.story.sections.length, 4);
+      assert.ok([...candidate.story.sections.join("\n\n")].length <= 140);
+      assert.ok(candidate.reason && candidate.synopsis && candidate.story.title);
+    }
+  }
+  assert.equal(secondChapterCandidates(visitor, "mystery", [profiles[0], { ...profiles[1], selectionsTemporary: true }]).length, 1);
+  assert.throws(() => secondChapterCandidates(visitor, "invalid", students));
+});
+
+test("all visitor action choices and student qualities fit the hard text limit", () => {
+  for (const [action] of categories.find((category) => category.id === "action").choices) {
+    for (const genreId of Object.keys(genres)) {
+      for (const [quality] of studentCategories.find((category) => category.id === "quality").choices) {
+        const student = { ...profiles[0], selections: { ...profiles[0].selections, quality } };
+        const result = secondChapterCandidates({ ...demoStudents[0].selections, action }, genreId, [student]);
+        assert.ok(result.every(({ story }) => [...story.sections.join("\n\n")].length <= 140));
+      }
+    }
+  }
+});
+
+test("temporary student profiles use PDF categories and are excluded by default", () => {
+  const temporary = temporaryStudent(students[3]);
+  assert.equal(temporary.selectionsTemporary, true);
+  const generated = students.map(temporaryStudent);
+  assert.ok(generated.every((student) => validStudentSelections(student.selections)));
+  for (const { id, choices } of studentCategories) {
+    assert.deepEqual(new Set(generated.map((student) => student.selections[id])), new Set(choices.map(([value]) => value)));
+  }
+  assert.deepEqual(Object.keys(temporary).sort(), ["booth", "code", "name", "selections", "selectionsTemporary"]);
+  assert.equal(secondChapterCandidates(demoStudents[0].selections, "mystery", [temporary]).length, 0);
+  assert.equal(secondChapterCandidates(demoStudents[0].selections, "mystery", [temporary], true)[0].temporary, true);
+});
+
+test("every student PDF option can be recommended and reflected in a valid story", () => {
+  for (const { id, choices } of studentCategories) {
+    for (const [value] of choices) {
+      const student = { ...profiles[0], selections: { ...profiles[0].selections, [id]: value } };
+      const [candidate] = secondChapterCandidates(demoStudents[0].selections, "magical", [student]);
+      assert.ok(candidate);
+      assert.doesNotMatch(`${candidate.reason}${candidate.story.sections.join("")}`, /undefined/u);
+      assert.ok([...candidate.story.sections.join("\n\n")].length <= 140);
+    }
+  }
+  assert.equal(validStudentSelections(demoStudents[0].selections), false);
+});
+
+test("the reception pass points to the second chapter without changing the legacy pass", async () => {
+  const uiBundle = await build({
+    entryPoints: [new URL("../app/experience-parts.tsx", import.meta.url).pathname],
+    bundle: true, platform: "node", format: "cjs", packages: "external", write: false,
+  });
+  const ui = { exports: {} };
+  const require = createRequire(import.meta.url);
+  new Function("module", "exports", "require", uiBundle.outputFiles[0].text)(ui, ui.exports, require);
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const visit = { code: "AB23456789", selections: demoStudents[0].selections };
+  const reception = renderToStaticMarkup(React.createElement(ui.exports.VisitPass, { visit, destination: "second" }));
+  const legacy = renderToStaticMarkup(React.createElement(ui.exports.VisitPass, { visit }));
+  assert.match(reception, /view=second&amp;code=AB23456789/u);
+  assert.match(legacy, /view=booth&amp;code=AB23456789/u);
+});
+
+const bundle = await build({
+  entryPoints: [new URL("../lib/visits-server.ts", import.meta.url).pathname],
+  bundle: true, platform: "node", format: "cjs", write: false,
+  plugins: [{
+    name: "test-environment",
+    setup(builder) {
+      builder.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: "env", namespace: "env" }));
+      builder.onLoad({ filter: /.*/, namespace: "env" }, () => ({
+        contents: `export const env = globalThis.__chapterTestEnv;`
+      }));
+    },
+  }],
+});
+const compiled = { exports: {} };
+globalThis.__chapterTestEnv = { SUPABASE_URL: "https://example.supabase.invalid", SUPABASE_SECRET_KEY: "test-only" };
+new Function("module", "exports", "require", bundle.outputFiles[0].text)(
+  compiled, compiled.exports, createRequire(import.meta.url),
+);
+const { readSecondChapter, createSecondChapter, generateSecondChapterImage, readSecondChapterImage } = compiled.exports;
+const code = "AB23456789";
+const geminiResponse = {
+  title: "窓辺の手紙",
+  sections: { ki: "主人公は古い手紙を拾った。", sho: "隣の人が文字をたどった。", ten: "それは自分への約束だった。", ketsu: "二人は窓を開けた。" },
+};
+const row = {
+  id: "11111111-1111-4111-8111-111111111111", code, visitor_name: "遥", selections: JSON.stringify(demoStudents[0].selections),
+  genre: "", original: "null", current: "null", encounters: "[]", drafts: "[]", revision: 1,
+  final_story: JSON.stringify({ title: "前の小説", body: "前の物語", count: 4, accent: "original", videoLines: [] }),
+  second_chapter: null, finished_at: 1, video_status: "idle",
+};
+
+test("chapter creation keeps the existing novel and subsequent reads restore the chapter", async (t) => {
+  const current = { ...row };
+  globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
+  t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
+  let generationCalls = 0;
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") {
+      generationCalls++;
+      const request = JSON.parse(init.body);
+      const prompt = request.contents[0].parts[0].text;
+      assert.match(prompt, /Student choices:/u);
+      assert.match(prompt, /洞察/u);
+      assert.ok(!prompt.includes(row.visitor_name));
+      assert.ok(!prompt.includes(code));
+      assert.ok(!prompt.includes(profiles[0].name));
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(geminiResponse) }] } }] });
+    }
+    if (parsed.pathname === "/rest/v1/students") return Response.json(profiles.map((data) => ({ data })));
+    assert.equal(parsed.pathname, "/rest/v1/visits");
+    if (init.method === "PATCH") {
+      assert.equal(parsed.searchParams.get("revision"), `eq.${current.revision}`);
+      Object.assign(current, JSON.parse(init.body));
+      return Response.json([{ id: current.id }]);
+    }
+    return Response.json([current]);
+  });
+  const recommendation = await readSecondChapter(new Request(`https://app.invalid/?genre=magical`), code);
+  const candidates = (await recommendation.json()).candidates;
+  assert.equal(candidates.length, 3);
+  const create = () => createSecondChapter(new Request("https://app.invalid", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ genreId: "magical", studentCode: candidates[0].studentCode })
+  }), code);
+  const first = await (await create()).json();
+  assert.equal(first.chapter.genreId, "magical");
+  assert.equal(first.chapter.title, geminiResponse.title);
+  assert.deepEqual(first.chapter.sections, Object.values(geminiResponse.sections));
+  assert.equal(current.final_story, row.final_story);
+  const read = await (await readSecondChapter(new Request("https://app.invalid"), code)).json();
+  assert.deepEqual(read.chapter, first.chapter);
+  assert.deepEqual((await (await create()).json()).chapter, first.chapter);
+  assert.equal(generationCalls, 1);
+});
+
+test("missing chapter migration returns a useful error before reading or writing a chapter", async (t) => {
+  const oldRow = { ...row };
+  delete oldRow.second_chapter;
+  t.mock.method(globalThis, "fetch", async () => Response.json([oldRow]));
+  t.mock.method(console, "error", () => {});
+  const read = await readSecondChapter(new Request("https://app.invalid"), code);
+  assert.equal(read.status, 503);
+  assert.match((await read.json()).error, /マイグレーション/u);
+  const create = await createSecondChapter(new Request("https://app.invalid", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ genreId: "magical", studentCode: "K01" })
+  }), code);
+  assert.equal(create.status, 503);
+  assert.match((await create.json()).error, /マイグレーション/u);
+});
+
+test("demo recommendations and creation require explicit opt-in and retain the temporary marker", async (t) => {
+  const current = { ...row, second_chapter: null };
+  globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
+  t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
+  const temporaryStudents = students.slice(3, 6).map(temporaryStudent);
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") {
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(geminiResponse) }] } }] });
+    }
+    if (parsed.pathname === "/rest/v1/students") return Response.json(temporaryStudents.map((data) => ({ data })));
+    if (init.method === "PATCH") {
+      Object.assign(current, JSON.parse(init.body));
+      return Response.json([{ id: current.id }]);
+    }
+    return Response.json([current]);
+  });
+  const withoutDemo = await readSecondChapter(new Request("https://app.invalid/?genre=magical"), code);
+  assert.equal(withoutDemo.status, 409);
+  const recommendation = await readSecondChapter(new Request("https://app.invalid/?genre=magical&demo=1"), code);
+  const { candidates } = await recommendation.json();
+  assert.equal(candidates.length, 3);
+  assert.ok(candidates.every((candidate) => candidate.temporary));
+  const create = (demo) => createSecondChapter(new Request("https://app.invalid", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ genreId: "magical", studentCode: candidates[0].studentCode, demo }),
+  }), code);
+  assert.equal((await create(false)).status, 409);
+  const result = await (await create(true)).json();
+  assert.equal(result.chapter.temporary, true);
+  const restored = await (await readSecondChapter(new Request("https://app.invalid"), code)).json();
+  assert.equal(restored.chapter.temporary, true);
+});
+
+test("Gemini failures release the reservation without saving a template", async (t) => {
+  const current = { ...row };
+  globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
+  t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
+  t.mock.method(console, "error", () => {});
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") return new Response(null, { status: 429 });
+    if (parsed.pathname === "/rest/v1/students") return Response.json(profiles.map((data) => ({ data })));
+    if (init.method === "PATCH") {
+      Object.assign(current, JSON.parse(init.body));
+      return Response.json([{ id: current.id }]);
+    }
+    return Response.json([current]);
+  });
+  const request = new Request("https://app.invalid", { method: "POST",
+    body: JSON.stringify({ genreId: "magical", studentCode: "K01" }) });
+  const response = await createSecondChapter(request, code);
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /利用上限/u);
+  assert.equal(current.second_chapter, null);
+  assert.equal(current.final_story, row.final_story);
+});
+
+test("concurrent chapter creation makes only one Gemini request", async (t) => {
+  const current = { ...row };
+  globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
+  t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
+  let release;
+  let started;
+  const inFlight = new Promise((resolve) => { release = resolve; });
+  const called = new Promise((resolve) => { started = resolve; });
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") {
+      calls++;
+      started();
+      await inFlight;
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(geminiResponse) }] } }] });
+    }
+    if (parsed.pathname === "/rest/v1/students") return Response.json(profiles.map((data) => ({ data })));
+    if (init.method === "PATCH") {
+      if (parsed.searchParams.get("revision") !== `eq.${current.revision}`) return Response.json([]);
+      Object.assign(current, JSON.parse(init.body));
+      return Response.json([{ id: current.id }]);
+    }
+    return Response.json([current]);
+  });
+  const request = () => new Request("https://app.invalid", { method: "POST",
+    body: JSON.stringify({ genreId: "magical", studentCode: "K01" }) });
+  const first = createSecondChapter(request(), code);
+  await called;
+  assert.equal((await createSecondChapter(request(), code)).status, 409);
+  assert.equal((await readSecondChapter(new Request("https://app.invalid"), code)).status, 409);
+  release();
+  assert.equal((await first).status, 200);
+  assert.equal(calls, 1);
+});
+
+test("staff can replace temporary PDF answers with actual student answers", async (t) => {
+  const adminBundle = await build({
+    entryPoints: [new URL("../lib/student-admin.ts", import.meta.url).pathname],
+    bundle: true, platform: "node", format: "cjs", write: false,
+    plugins: [{
+      name: "test-environment",
+      setup(builder) {
+        builder.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: "env", namespace: "env" }));
+        builder.onLoad({ filter: /.*/, namespace: "env" }, () => ({
+          contents: "export const env = globalThis.__chapterTestEnv;"
+        }));
+      },
+    }],
+  });
+  const admin = { exports: {} };
+  new Function("module", "exports", "require", adminBundle.outputFiles[0].text)(
+    admin, admin.exports, createRequire(import.meta.url),
+  );
+  const password = "test-staff-password";
+  globalThis.__chapterTestEnv.STUDENT_ADMIN_PASSWORD = password;
+  t.after(() => { delete globalThis.__chapterTestEnv.STUDENT_ADMIN_PASSWORD; });
+  const current = temporaryStudent(students[3]);
+  let saved;
+  t.mock.method(globalThis, "fetch", async (_url, init = {}) => {
+    if (init.method === "PATCH") {
+      saved = JSON.parse(init.body).data;
+      return Response.json([{ data: saved }]);
+    }
+    return Response.json([{ data: current }]);
+  });
+  const request = (selections) => new Request("https://app.invalid", {
+    method: "PATCH", headers: { "X-Student-Admin-Password": password, "Content-Type": "application/json" },
+    body: JSON.stringify({ selections }),
+  });
+  assert.equal((await admin.exports.updateStudentSelections(request(demoStudents[0].selections), current.code)).status, 400);
+  const response = await admin.exports.updateStudentSelections(request(profiles[0].selections), current.code);
+  assert.equal(response.status, 200);
+  assert.deepEqual(saved.selections, profiles[0].selections);
+  assert.equal(saved.selectionsTemporary, false);
+  assert.equal(saved.source, undefined);
+});
+
+test("empty or non-JSON server errors are shown without a JSON parser exception", async (t) => {
+  const uiBundle = await build({
+    entryPoints: [new URL("../app/second-chapter.tsx", import.meta.url).pathname],
+    bundle: true, platform: "node", format: "cjs", packages: "external", write: false,
+  });
+  const ui = { exports: {} };
+  new Function("module", "exports", "require", uiBundle.outputFiles[0].text)(
+    ui, ui.exports, createRequire(import.meta.url),
+  );
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 500 }));
+  await assert.rejects(ui.exports.chapterRequest("/api/test"), /HTTP 500/u);
+});
+
+test("cover generation fails explicitly without provider configuration", async () => {
+  assert.equal((await generateSecondChapterImage(code)).status, 503);
+});
+
+test("cover generation stores the generated image once, separate from the original novel", async (t) => {
+  const env = globalThis.__chapterTestEnv;
+  env.CLOUDFLARE_ACCOUNT_ID = "a".repeat(32);
+  env.CLOUDFLARE_API_TOKEN = "test-only-token";
+  t.after(() => { delete env.CLOUDFLARE_ACCOUNT_ID; delete env.CLOUDFLARE_API_TOKEN; });
+  const candidate = secondChapterCandidates(demoStudents[0].selections, "magical", profiles)[0];
+  const current = { ...row, second_chapter: JSON.stringify({
+    genreId: "magical", studentCode: candidate.studentCode, studentName: candidate.studentName, ...candidate.story,
+  }) };
+  let generated = 0;
+  let uploaded = 0;
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "api.cloudflare.com") {
+      generated++;
+      const prompt = JSON.parse(init.body).prompt;
+      assert.ok(!prompt.includes(current.visitor_name));
+      assert.ok(!prompt.includes(candidate.studentName));
+      return Response.json({ result: { image: "/9j/" } });
+    }
+    if (parsed.pathname.startsWith("/storage/v1/object/novel-images/")) {
+      uploaded++;
+      return new Response(null, { status: 200 });
+    }
+    if (parsed.pathname.startsWith("/storage/v1/object/authenticated/novel-images/")) {
+      return new Response(Uint8Array.from([255, 216, 255]), { headers: { "Content-Type": "image/jpeg" } });
+    }
+    assert.equal(parsed.pathname, "/rest/v1/visits");
+    if (init.method === "PATCH") {
+      Object.assign(current, JSON.parse(init.body));
+      return Response.json([{ id: current.id }]);
+    }
+    return Response.json([current]);
+  });
+  const response = await generateSecondChapterImage(code);
+  assert.equal(response.status, 200);
+  const { chapter } = await response.json();
+  assert.equal(chapter.imageStatus, "ready");
+  assert.equal(current.final_story, row.final_story);
+  assert.equal((await readSecondChapterImage(new Request("https://app.invalid/image"), code)).status, 200);
+  assert.equal((await generateSecondChapterImage(code)).status, 200);
+  assert.equal(generated, 1);
+  assert.equal(uploaded, 1);
+});

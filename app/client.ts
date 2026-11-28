@@ -28,6 +28,3 @@ export const createVisit = (selections: Selections, requestKey: string, name?: s
 
 export const action = (code: string, name: string, data?: object) =>
   visitRequest(`/${code}`, json({ ...data, action: name }));
-
-export const requestRemotionVideo = (code: string, retry = false) =>
-  visitRequest(`/${code}/remotion-video`, json({ retry }));

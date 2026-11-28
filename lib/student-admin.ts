@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { getSupabaseConfig } from "./supabase";
 import { supabaseJson } from "./supabase-rest.mjs";
-import { validSelections } from "./story-data.mjs";
+import { validStudentSelections } from "./student-profiles.mjs";
 import type { Selections, Student } from "./visit-types";
 
 const CODE = /^K\d{2}$/;
@@ -65,7 +65,7 @@ export async function updateStudentSelections(request: Request, code: string) {
   if (denied) return denied;
   if (!CODE.test(code)) return response({ error: "学生IDを確認してください。" }, 404);
   const input = await request.json().catch(() => null) as { selections?: Selections } | null;
-  if (!input?.selections || !validSelections(input.selections)) {
+  if (!input?.selections || !validStudentSelections(input.selections)) {
     return response({ error: "4つのカテゴリから1つずつ選んでください。" }, 400);
   }
 

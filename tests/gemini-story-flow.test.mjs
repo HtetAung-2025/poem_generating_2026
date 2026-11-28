@@ -25,7 +25,7 @@ const compiled = { exports: {} };
 new Function("module", "exports", "require", bundle.outputFiles[0].text)(
   compiled, compiled.exports, createRequire(import.meta.url)
 );
-const { changeVisit } = compiled.exports;
+const { changeVisit, readVisit, readBookEdition, readBooks } = compiled.exports;
 
 const selections = { motivation: "inquiry", interest: "culture", action: "observe", quality: "empathy" };
 const opening = "祖母の店を閉じる夜、主人公は返すはずの鍵を握ったまま、戸口に残された空の湯呑みを見つめていた。";
@@ -91,7 +91,8 @@ test("finishing uses the actual draft, saves all four stages, and reuses a compl
   assert.equal(visit.final.body, expected);
   assert.equal(visit.final.count, countCharacters(expected));
   assert.ok(visit.final.videoLines.every((line) => expected.includes(line)));
-  assert.equal(visit.remotionVideoStatus, "pending");
+  assert.equal("remotionVideo" in JSON.parse(row.final_story), false);
+  assert.equal("videoStatus" in visit, false);
   assert.equal(JSON.parse(row.final_story).body, expected);
   const second = await (await changeVisit(finishRequest(), row.code)).json();
   assert.equal(second.visit.final.body, expected);
@@ -108,5 +109,56 @@ test("an invalid Gemini turn falls back to a complete four-paragraph manuscript"
   assert.equal(visit.final.body.split("\n\n").length, 4);
   assert.ok(visit.final.count >= 140 && visit.final.count <= 300);
   assert.ok(visit.final.body.includes(demoStudents[0].source.motif));
-  assert.equal(visit.remotionVideoStatus, "pending");
+  assert.equal("remotionVideo" in JSON.parse(row.final_story), false);
+});
+
+test("legacy video jobs are not polled or exposed when reading a finished novel", async (t) => {
+  const row = savedVisit();
+  row.video_status = "rendering";
+  row.video_job = "agnes:old-job";
+  row.final_story = JSON.stringify({
+    title: "保存した小説", body: opening, count: countCharacters(opening), accent: "original",
+    videoLines: [], remotionVideo: { status: "pending", jobId: "old-job" },
+  });
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    calls++;
+    assert.equal(new URL(url).pathname, "/rest/v1/visits");
+    assert.ok(!init.method || init.method === "GET");
+    return Response.json([row]);
+  });
+  const visit = await (await readVisit(row.code)).json();
+  const edition = await (await readBookEdition(row.id)).json();
+  assert.equal(visit.visit.final.title, "保存した小説");
+  assert.equal(edition.visit.final.title, "保存した小説");
+  assert.equal("videoStatus" in visit.visit, false);
+  assert.equal("remotionVideoStatus" in edition.visit, false);
+  assert.equal(calls, 2);
+  assert.ok(JSON.parse(row.final_story).remotionVideo);
+});
+
+test("video generation actions are rejected", async () => {
+  const request = new Request("https://app.invalid/api/visits/AB23456789", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "generate-video" }),
+  });
+  assert.equal((await changeVisit(request, "AB23456789")).status, 400);
+});
+
+test("the bookshelf preserves saved genres without exposing visitor codes", async (t) => {
+  const row = savedVisit();
+  row.genre = "以前のジャンル表記";
+  row.original = JSON.stringify({ scene: { genre: { id: "magical" } } });
+  row.final_story = JSON.stringify({ title: "保存した小説", body: opening, count: 10, accent: "original", videoLines: [] });
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const parsed = new URL(url);
+    assert.ok(parsed.searchParams.get("select").split(",").includes("original"));
+    return Response.json([row]);
+  });
+  const data = await (await readBooks(new Request("https://app.invalid/api/books", {
+    headers: { "X-Visitor-Code": row.code },
+  }))).json();
+  assert.equal(data.books[0].genreId, "magical");
+  assert.equal(data.ownBookId, row.id);
+  assert.ok(!JSON.stringify(data).includes(row.code));
 });

@@ -11,6 +11,7 @@ export const visits = sqliteTable("visits", {
   current: text("current").notNull(),
   revision: integer("revision").notNull().default(0),
   finalStory: text("final_story"),
+  secondChapter: text("second_chapter"),
   visitorName: text("visitor_name").notNull().default("来場者"),
   drafts: text("drafts").notNull().default("[]"),
   finishedAt: integer("finished_at"),

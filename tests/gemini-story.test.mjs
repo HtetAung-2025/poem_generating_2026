@@ -111,6 +111,47 @@ test("final length counts punctuation and excludes paragraph whitespace", async 
   await assert.rejects(() => generateGeminiStory(finalInput), /too short/);
 });
 
+test("second chapter enforces 140 code points including paragraph breaks and requires a title", async (t) => {
+  const second = { apiKey: "test-key", stage: "second", genre: "幻想文学",
+    selections: { motivation: "curiosity", interest: "people", action: "reflect", quality: "empathy" },
+    student: { selections: { motivation: "creation", interest: "technology", action: "active", quality: "expression" } } };
+  const boundary = { ki: "あ".repeat(130) + "🌸", sho: "い", ten: "う", ketsu: "え" };
+  mockGemini(t, { title: "窓", sections: boundary }, (_url, request) => {
+    const prompt = request.contents[0].parts[0].text;
+    assert.match(prompt, /原動力: 好奇心/u);
+    assert.match(prompt, /原動力: 創造/u);
+    assert.match(prompt, /持ち味: 表現/u);
+  });
+  assert.equal([...(await generateGeminiStory(second)).text].length, 140);
+  mockGemini(t, { title: "窓", sections: { ...boundary, ketsu: "え。" } });
+  await assert.rejects(() => generateGeminiStory(second), /too long/);
+  mockGemini(t, { title: "", sections: boundary });
+  await assert.rejects(() => generateGeminiStory(second), /title is invalid/);
+});
+
+test("second chapter retries an overlong story once, then reports an error if it is still too long", async (t) => {
+  const second = { apiKey: "test-key", stage: "second", genre: "幻想文学" };
+  const overlong = { title: "窓", sections: { ki: "あ".repeat(135), sho: "い", ten: "う", ketsu: "え" } };
+  const valid = { title: "窓", sections: { ki: "朝。", sho: "昼。", ten: "夕。", ketsu: "夜。" } };
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    calls++;
+    const prompt = JSON.parse(init.body).contents[0].parts[0].text;
+    if (calls === 2) assert.match(prompt, /前回の本文は140文字を超えた/u);
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(calls === 1 ? overlong : valid) }] } }] });
+  });
+  assert.equal((await generateGeminiStory(second)).text, Object.values(valid.sections).join("\n\n"));
+  assert.equal(calls, 2);
+
+  calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(overlong) }] } }] });
+  });
+  await assert.rejects(() => generateGeminiStory(second), /too long/);
+  assert.equal(calls, 2);
+});
+
 test("opening and encounter stages retain their sentence response contract and configurable model", async (t) => {
   for (const stage of ["opening", "encounter"]) {
     mockGemini(t, { title: "明日の空欄", text: sections[stage === "opening" ? "ki" : "sho"] }, (url, request) => {

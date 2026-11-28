@@ -1,6 +1,6 @@
 # Current system status
 
-Status checked on 2026-11-24 using the running local app and repository tests.
+Historical audit checked on 2026-11-24 using the running local app and repository tests. Video features were subsequently removed; the audit does not describe the current deployment.
 
 ## What is working
 
@@ -31,10 +31,9 @@ Status checked on 2026-11-24 using the running local app and repository tests.
 | Supabase Storage | Genre WebP, private novel JPEG, private MP4 | Public/private buckets | Genre display and saved generated media |
 | Gemini Generative Language API | Opening, encounter sentence, and final story script | `GEMINI_API_KEY`, `GEMINI_MODEL` | Automatic during start, encounter, and finish actions |
 | Cloudflare Workers AI, FLUX.1 Schnell | Generate one novel illustration | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Only after pressing the image-generation button |
-| Agnes API | Submit and poll a 12-second novel video | `AGNES_API_KEY` | Only after pressing the video-generation button |
 | QR code libraries | Create and decode QR values in the browser | `qrcode`, `jsqr` dependencies | Student/visitor QR display and camera scan |
 
-No browser code contains the Gemini, Supabase secret, Cloudflare, or Agnes credentials. Browser requests go through the app's server routes.
+No browser code contains the Gemini, Supabase secret, or Cloudflare credentials. Browser requests go through the app's server routes.
 
 ## Data flow
 
@@ -79,13 +78,6 @@ Bookshelf
 - Previous completed illustration coverage is confirmed: 11 of 21 live books have a ready cover.
 - The exact current free-neuron balance, account permission, and next-generation success cannot be verified without submitting a paid or free provider request.
 
-## Video-generation status
-
-- `AGNES_API_KEY` is present.
-- The app submits a job with the completed story scenes, polls status, and then stores/downloads the private MP4.
-- Video generation is explicit-button-only.
-- Provider readiness was not verified by a live submission during this audit. Current allowance, account access, queue status, quota, and successful MP4 delivery require an actual generated-video request.
-
 ## Supabase status
 
 Live checks confirmed:
@@ -100,7 +92,6 @@ The Supabase secret was not printed or included in this document.
 ## Not implemented or not currently confirmed
 
 - Gemini story generation has not been live-tested by creating a new story.
-- Agnes video generation has not been live-tested during this audit.
 - The live Cloudflare image quota and next request have not been tested during this audit.
 - Real Google or Gemini billing status is controlled by the external account and cannot be determined from this app.
 - QR scanning requires camera permission and secure context on a phone. Local `127.0.0.1` scanning works for the Mac; a phone generally needs HTTPS and network access.
@@ -125,7 +116,6 @@ Main implementation files:
 - [`lib/story-data.mjs`](../lib/story-data.mjs) — choices, genres, and students
 - [`lib/gemini-story.mjs`](../lib/gemini-story.mjs) — Gemini opening, encounter, and finish
 - [`lib/visits-server.ts`](../lib/visits-server.ts) — visit, story, media, and Supabase logic
-- [`lib/agnes-video.ts`](../lib/agnes-video.ts) — Agnes submit/poll API
 - [`lib/cloudflare-image.mjs`](../lib/cloudflare-image.mjs) — FLUX image API
 - [`lib/supabase.ts`](../lib/supabase.ts) and [`lib/supabase-rest.mjs`](../lib/supabase-rest.mjs) — server credentials and REST/Storage
 - [`app/api/`](../app/api/) — app-owned HTTP API routes

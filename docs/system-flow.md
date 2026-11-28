@@ -14,7 +14,7 @@ flowchart LR
     Experience["app/experience-parts.tsx"]
     Scan["app/scanning.tsx<br/>QR creation and scanning"]
     Shelf["app/bookshelf.tsx"]
-    Scene["app/scene.tsx<br/>reading, image, video"]
+    Scene["app/scene.tsx<br/>reading and image"]
     Client["app/client.ts<br/>fetches app APIs"]
   end
 
@@ -39,12 +39,11 @@ flowchart LR
     Tables["students · visits · genres · genre_backgrounds"]
     Storage["Supabase Storage"]
     PublicBucket["genre-backgrounds<br/>public WebP files"]
-    PrivateBuckets["novel-images · novel-videos<br/>private generated files"]
+    PrivateBuckets["novel-images<br/>private generated files"]
   end
 
   subgraph Providers["Optional external media APIs"]
     CF["Cloudflare Workers AI<br/>FLUX.1 Schnell"]
-    Agnes["Agnes API<br/>Agnes Video 2.5 Flash"]
   end
 
   Visitor --> Page
@@ -75,9 +74,7 @@ flowchart LR
   Story --> Static
   GenreLogic -->|local fallback| Static
   VisitLogic -->|explicit image request| CF
-  VisitLogic -->|explicit video request| Agnes
   CF -->|generated image bytes| VisitLogic
-  Agnes -->|job status and video URL| VisitLogic
 ```
 
 The app's own API routes keep database credentials on the server. The browser does not call Supabase with the secret key. `SUPABASE_URL` and `SUPABASE_SECRET_KEY` select Supabase mode; without both, visits use local D1/R2 and students/genres use local data.
@@ -142,10 +139,11 @@ All routes below are app-owned endpoints. They are not third-party APIs.
 | Method and route | Purpose | Main implementation | Data or service |
 | --- | --- | --- | --- |
 | `POST /api/visits` | Create a visit from name and four choices | `createVisit` in `lib/visits-server.ts` | `visits` |
-| `GET /api/visits/{code}` | Read the current visit and refresh video job state | `readVisit` in `lib/visits-server.ts` | `visits` |
-| `POST /api/visits/{code}` | Start, add an encounter, finish, request image, or request video | `changeVisit` in `lib/visits-server.ts` | `visits`, student data, optional media providers |
+| `GET /api/visits/{code}` | Read the current visit | `readVisit` in `lib/visits-server.ts` | `visits` |
+| `POST /api/visits/{code}` | Start, add an encounter, finish, or request image | `changeVisit` in `lib/visits-server.ts` | `visits`, student data, optional media providers |
 | `GET` / `HEAD /api/visits/{code}/image` | Stream the saved private illustration | `readIllustration` in `lib/visits-server.ts` | `novel-images` bucket or R2 |
-| `GET` / `HEAD /api/visits/{code}/video` | Stream or download the saved video | `readVideo` in `lib/visits-server.ts` | `novel-videos` bucket or R2 |
+| `GET` / `POST /api/visits/{code}/second-chapter` | Read or create a separate second chapter; `?genre=` returns three recommendations | `readSecondChapter`, `createSecondChapter` | `visits.second_chapter`, registered students |
+| `GET` / `HEAD` / `POST /api/visits/{code}/second-chapter/image` | Read or explicitly generate the second chapter cover | `readSecondChapterImage`, `generateSecondChapterImage` | `novel-images` bucket or R2 |
 | `GET /api/books` | List completed novels for the bookshelf | `readBooks` in `lib/visits-server.ts` | Reads visits with `final_story`; no separate books table |
 | `GET /api/students` | Load student booth profiles | `readStudents` in `lib/visits-server.ts` | Supabase `students`, or local `story-data.mjs` |
 | `GET /api/genres` | Load genre labels, descriptions, and image URLs | `readGenres` in `lib/visits-server.ts` | Supabase genre tables/Storage, or local data/assets |
@@ -185,6 +183,7 @@ flowchart TD
 Created by [`supabase/migrations/0001_novel.sql`](../supabase/migrations/0001_novel.sql):
 
 - **`visits`** — visitor code, name, selections, genre, original story, encounter list, drafts, `final_story`, finish time, and video job/status fields.
+- **`visits.second_chapter`** — separate saved chapter and cover state, added by [`0004_second_chapter.sql`](../supabase/migrations/0004_second_chapter.sql); local D1 uses [`0002_second_chapter.sql`](../drizzle/0002_second_chapter.sql).
 - **`students`** — student code, booth number, and a JSON profile.
 
 Created by [`supabase/migrations/0003_genre_backgrounds.sql`](../supabase/migrations/0003_genre_backgrounds.sql):
@@ -217,20 +216,14 @@ flowchart LR
   Prompt --> ImageAPI["Cloudflare Workers AI REST API<br/>FLUX.1 Schnell"]
   ImageAPI -->|image bytes| Server
   Server -->|save image| ImageStore["Private novel-images bucket<br/>or local R2"]
-  Server -->|generate-video| VideoAPI["Agnes REST API<br/>submit, then poll job"]
-  VideoAPI -->|video job/result| Server
-  Server -->|save video| VideoStore["Private novel-videos bucket<br/>or local R2"]
   User -->|request image| ImageRoute["GET /api/visits/{code}/image"]
-  User -->|request video| VideoRoute["GET /api/visits/{code}/video"]
   ImageRoute --> Server
-  VideoRoute --> Server
   Server -->|read private object and stream bytes| User
 ```
 
 - Image generation code: [`lib/cloudflare-image.mjs`](../lib/cloudflare-image.mjs), [`lib/illustration-prompt.mjs`](../lib/illustration-prompt.mjs), and `generateIllustration` in [`lib/visits-server.ts`](../lib/visits-server.ts).
-- Video generation code: [`lib/agnes-video.ts`](../lib/agnes-video.ts) and `generateVideo` in [`lib/visits-server.ts`](../lib/visits-server.ts).
-- Both are explicit user actions. Neither service generates the novel text.
-- Credentials are server environment variables (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `AGNES_API_KEY`) and must not be sent to browser code.
+- Image generation is an explicit user action; it does not generate the novel text.
+- Credentials are server environment variables (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`) and must not be sent to browser code.
 
 ## 7. Runtime and key file map
 
@@ -247,7 +240,7 @@ flowchart LR
 | Story rules and data | [`lib/story.mjs`](../lib/story.mjs), [`lib/story-data.mjs`](../lib/story-data.mjs), [`lib/plots.mjs`](../lib/plots.mjs), [`lib/legacy-story.mjs`](../lib/legacy-story.mjs) | Genre rules, source data, drafts, and final composition |
 | Genre artwork | [`lib/genre-background.mjs`](../lib/genre-background.mjs), [`lib/genre-artwork.ts`](../lib/genre-artwork.ts), [`public/art/genres/`](../public/art/genres/) | Choose a stable background and apply it to the UI |
 | Supabase access | [`lib/supabase.ts`](../lib/supabase.ts), [`lib/supabase-rest.mjs`](../lib/supabase-rest.mjs) | Validate server config and make authenticated REST/Storage requests |
-| Media providers | [`lib/cloudflare-image.mjs`](../lib/cloudflare-image.mjs), [`lib/illustration-prompt.mjs`](../lib/illustration-prompt.mjs), [`lib/agnes-video.ts`](../lib/agnes-video.ts) | Call the optional image and video APIs |
+| Media providers | [`lib/cloudflare-image.mjs`](../lib/cloudflare-image.mjs), [`lib/illustration-prompt.mjs`](../lib/illustration-prompt.mjs) | Call the optional image API |
 | Hosting/runtime | [`vite.config.ts`](../vite.config.ts), [`worker/index.ts`](../worker/index.ts), [`.openai/hosting.json`](../.openai/hosting.json), [`package.json`](../package.json) | Vite + vinext build, Cloudflare Worker bindings, and run commands |
 | Database setup and upload | [`drizzle/`](../drizzle/), [`supabase/migrations/`](../supabase/migrations/), [`scripts/migrate-local-to-supabase.mjs`](../scripts/migrate-local-to-supabase.mjs), [`scripts/sync-supabase-genres.mjs`](../scripts/sync-supabase-genres.mjs) | Local schema, remote schema, data migration, and genre image upload |
 
@@ -258,7 +251,6 @@ QR creation/decoding uses the `qrcode` and `jsqr` packages listed in [`package.j
 - **Local mode:** Wrangler/Cloudflare Worker runs locally with D1 and R2. Static project data and local artwork are available without Supabase.
 - **Supabase mode:** set both `SUPABASE_URL` and `SUPABASE_SECRET_KEY` on the server. Run the required SQL migrations first. Genre image files additionally require `npm run supabase:genres:sync`.
 - **Image generation:** set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
-- **Video generation:** set `AGNES_API_KEY`.
 - **Staff editing:** set `STUDENT_ADMIN_PASSWORD`.
 
 The build and Worker integration are configured in [`vite.config.ts`](../vite.config.ts); the Worker delegates requests to vinext in [`worker/index.ts`](../worker/index.ts). Local database/storage bindings are named in [`.openai/hosting.json`](../.openai/hosting.json).

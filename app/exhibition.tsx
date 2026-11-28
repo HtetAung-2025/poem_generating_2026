@@ -13,11 +13,11 @@ import { Bookshelf } from "./bookshelf";
 import { BrandMark, Icon, IdFigure } from "./visual";
 import { useGenres } from "./use-genres";
 import { useStudents } from "./use-students";
+import { SecondChapterBooth } from "./second-chapter";
 
 const nav = [
   { view: "visitor", href: "/", label: "受付・来場者" },
-  { view: "students", href: "/?view=students", label: "学生ブース" },
-  { view: "booth", href: "/?view=booth", label: "出会いブース" }
+  { view: "second", href: "/?view=second", label: "第二章" }
 ];
 
 function Header({ view }: { view: string }) {
@@ -38,7 +38,7 @@ function useSession() {
   }, []);
   const code = visit?.code;
   useEffect(() => {
-    if (!code || visit?.videoStatus === "ready" || visit?.videoStatus === "unavailable") return;
+    if (!code) return;
     let current = true;
     let busy = false;
     async function sync() {
@@ -53,7 +53,7 @@ function useSession() {
     const timer = window.setInterval(() => void sync(), 1700);
     document.addEventListener("visibilitychange", sync);
     return () => { current = false; clearInterval(timer); document.removeEventListener("visibilitychange", sync); };
-  }, [code, visit?.videoStatus, accept]);
+  }, [code, accept]);
   return { visit, accept, setVisit };
 }
 
@@ -89,7 +89,7 @@ function FirstStory({ visit, screen, children }: { visit: Visit; screen: "visito
   </section>;
 }
 
-function Visitor({ incomingStudent }: { incomingStudent: string }) {
+function Visitor({ incomingStudent, reception = false }: { incomingStudent: string; reception?: boolean }) {
   const { visit, accept, setVisit } = useSession();
   const { students } = useStudents();
   const [loading, setLoading] = useState(false);
@@ -136,15 +136,15 @@ function Visitor({ incomingStudent }: { incomingStudent: string }) {
   const currentCode = visit?.code;
   const canScan = Boolean(visit?.story && !visit.final);
   useEffect(() => {
-    if (!currentCode || !canScan || !incomingStudent || incomingProcessed.current) return;
+    if (reception || !currentCode || !canScan || !incomingStudent || incomingProcessed.current) return;
     incomingProcessed.current = true;
     const code = readCode(incomingStudent, "student");
-    window.history.replaceState(null, "", "/");
+    window.history.replaceState(null, "", "/?view=legacy");
     if (!code) { setScanFeedback("学生IDを確認してください。"); return; }
     void encounter(currentCode, code).then((added) => {
       if (!added) setScanFeedback("この学生との出会いは、すでに物語に入っています。");
     }).catch((err: Error) => setScanFeedback(err.message));
-  }, [currentCode, canScan, incomingStudent]); // A student QR is applied once, after the first manuscript exists.
+  }, [currentCode, canScan, incomingStudent, reception]); // A student QR is applied once, after the first manuscript exists.
 
   function restart() {
     localStorage.removeItem(visitorKey);
@@ -162,6 +162,16 @@ function Visitor({ incomingStudent }: { incomingStudent: string }) {
     {loadError && <button className="text-button centered" type="button" onClick={restart}>新しいIDをつくる</button>}
   </>;
   if (!visit) return <Entrance onCreate={(newVisit) => { accept(newVisit); top(); }}/>;
+
+  if (reception) return <div className="visit-page">
+    <div className="subpage-heading">
+      <p className="eyebrow"><Icon name="id" size={17}/>受付</p>
+      <h1>{visit.name}さんの来場者ID</h1>
+      <p>受付はこれで完了です。QRコードを撮影するか受付コードを控えて、第二章ブースでお見せください。</p>
+    </div>
+    <section className="visitor-pass-panel" aria-label="第二章ブースに見せるQRコード"><VisitPass visit={visit} destination="second"/></section>
+    <button className="text-button centered" type="button" onClick={restart}>別の来場者のIDをつくる</button>
+  </div>;
 
   if (visit.final) return <div className="visit-page">
     <Journey step={2}/>
@@ -221,7 +231,7 @@ function Visitor({ incomingStudent }: { incomingStudent: string }) {
           <div className="visit-card encounter-card">
             <div className="side-heading"><Icon name="people" size={19}/><h2>出会った学生</h2><span>{visit.encounters.length}人</span></div>
             {visit.encounters.length ? <ul className="encounter-list">
-              {visit.encounters.map((student) => <li key={student.code}><span>{student.booth}</span><div><strong>{student.name}</strong><small>{student.source.motif}</small></div><Icon name="check" size={16}/></li>)}
+              {visit.encounters.map((student) => <li key={student.code}><span>{student.booth}</span><div><strong>{student.name}</strong><small>{student.source?.motif}</small></div><Icon name="check" size={16}/></li>)}
             </ul> : <p>どのブースからでも始められます。</p>}
             <button className="button button-secondary full-width finish-button" type="button" onClick={() => setDialog("finish")}>
               <Icon name="book" size={18}/>出会いブースで仕上げる
@@ -364,8 +374,8 @@ export function Exhibition({ view, studentCode, boothCode }: { view: string; stu
   return <>
     <Header view={view}/>
     <main className={`site-main${view === "booth" ? " booth-main" : view === "students" ? " site-main-subpage" : ""}`} id="main">
-      {view === "booth" ? <Booth incomingCode={boothCode}/> : view === "students" ?
-        <StudentBooths studentCode={student}/> : <Visitor incomingStudent={studentCode}/>}
+      {view === "second" ? <SecondChapterBooth incomingCode={boothCode}/> : view === "booth" ? <Booth incomingCode={boothCode}/> : view === "students" ?
+        <StudentBooths studentCode={student}/> : <Visitor incomingStudent={studentCode} reception={view !== "legacy"}/>}
     </main>
     {view !== "booth" && <footer className="site-footer">
       <div><BrandMark small/><span>克×進</span><span className="site-footer-caption">Webデザイン学生展示</span></div>

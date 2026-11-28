@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { categories } from "@/lib/story-data.mjs";
+import { studentCategories } from "@/lib/student-profiles.mjs";
 import type { Selections, Student, Visit } from "@/lib/visit-types";
 import { createVisit } from "./client";
 import { useStudents } from "./use-students";
@@ -58,12 +59,11 @@ export function Entrance({ onCreate }: { onCreate: (visit: Visit) => void }) {
       <div className="hero-copy">
         <p className="hero-kicker"><span/>Webデザイン学生展示「克×進」</p>
         <h1>出会うたび、<br/><em>小説が生まれ変わる</em></h1>
-        <p className="hero-description">受付でつくったIDを、出会いブースで小説に。<br className="hero-break"/>
-          学生との出会いで一文ずつ育て、完成した小説と12秒のAI動画を持ち帰ります。</p>
+        <p className="hero-description">受付でIDをつくり、第二章ブースへ。<br className="hero-break"/>
+          学生との出会いから、小さな小説を持ち帰ります。</p>
       </div>
       <HeroArtwork/>
     </section>
-    <Journey step={0}/>
     <section className="builder" id="id-builder" aria-labelledby="builder-title">
       <div className="section-heading">
         <h2 id="builder-title">あなたのIDをつくる</h2>
@@ -150,7 +150,7 @@ export function StudentBooths({ studentCode }: { studentCode: string }) {
         ブースを選ぶ
         <select value={selected.code} onChange={(event) => selectBooth(event.currentTarget.value)}>
           {students.map((student) => <option key={student.code} value={student.code}>
-            {student.booth}{student.project ? "　" + student.name : ""}
+            {student.booth}　{student.name}
           </option>)}
         </select>
       </label>
@@ -164,21 +164,15 @@ function StudentCard({ student }: { student: Student }) {
     <div className="student-info">
       <div className="student-meta">
         <span className="pill">ブース {student.booth}</span>
-        {student.project !== null && <><span>{student.name}</span><span className="demo-note">作品サンプル</span></>}
+        {student.selectionsTemporary && <span className="demo-note">仮データ</span>}
       </div>
-      <h2>{student.project ?? student.name}</h2>
-      {student.project !== null ? <>
-        <p>{student.presentation}</p>
-        <details className="student-source">
-          <summary>学生の原典を読む</summary>
-          <h3>{student.source.title}</h3>
-          <div className="vertical-scroll student-reading" tabIndex={0} aria-label="学生の原典の本文"><p className="vertical-type">{student.source.body}</p></div>
-        </details>
-      </> : <p>発表を聞いたあと、来場者の「学生と出会う」画面からQRコードを読み取ってください。</p>}
+      <h2>{student.name}</h2>
+      {student.selections && <ul>{studentCategories.map(({ id, label, choices }) =>
+        <li key={id}>{label}：{choices.find(([key]) => key === student.selections?.[id])?.[1]}</li>)}</ul>}
     </div>
     <div className={student.selections ? "student-pass" : "student-pass student-pass-qr"}>
-      {student.selections && <IdFigure picks={student.selections} className="student-figure"/>}
-      <div className="student-qr"><QrCode query={`/?student=${student.code}`} label={`${student.name}の学生IDのQRコード`}/>
+      {student.selections && <IdFigure picks={student.selections} className="student-figure" student/>}
+      <div className="student-qr"><QrCode query={`/?view=legacy&student=${student.code}`} label={`${student.name}の学生IDのQRコード`}/>
         <span>学生ID <strong>{student.code}</strong></span></div>
     </div>
   </article>;
@@ -232,7 +226,7 @@ export function ScanStudent({ visits, students, onScan, onClose }: {
         const done = visits.some((entry) => entry.code === student.code);
         return <button className="demo-scan" key={student.code} type="button" disabled={done || busy} onClick={() => void scan(student.code)}>
           <span className="demo-booth">{student.booth}</span>
-          <span><strong>{student.name}</strong><small>{student.source.motif}</small></span>
+          <span><strong>{student.name}</strong><small>{student.source?.motif}</small></span>
           {done ? <span className="demo-done"><Icon name="check" size={16}/>訪問済み</span> : <Icon name="scan" size={18}/>}
         </button>;
       })}
@@ -240,15 +234,15 @@ export function ScanStudent({ visits, students, onScan, onClose }: {
   </Modal>;
 }
 
-export function VisitPass({ visit }: { visit: Visit }) {
-  const query = `/?view=booth&code=${visit.code}`;
+export function VisitPass({ visit, destination = "booth" }: { visit: Visit; destination?: "booth" | "second" }) {
+  const query = `/?view=${destination}&code=${visit.code}`;
   return <>
     <div className="finish-pass">
       <IdFigure picks={visit.selections}/>
       <QrCode query={query} label="来場者IDのQRコード"/>
     </div>
     <div className="pass-code"><span>受付コード</span><strong>{displayCode(visit.code)}</strong></div>
-    <a className="button button-secondary full-width" href={query}><Icon name="window" size={17}/>この端末で出会いブースを試す</a>
+    <a className="button button-secondary full-width" href={query}><Icon name="window" size={17}/>この端末で{destination === "second" ? "第二章" : "出会いブース"}を開く</a>
   </>;
 }
 

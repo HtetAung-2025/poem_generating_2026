@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 
-export function localProcessPlan(mode, args = [], environment = process.env) {
+export function localProcessPlan(mode, args = []) {
   if (mode !== "start" && mode !== "dev") throw new Error("Expected start or dev.");
   let port = mode === "dev" ? 5173 : 8787;
   const remaining = [];
@@ -18,26 +18,17 @@ export function localProcessPlan(mode, args = [], environment = process.env) {
     : ["--import", "./scripts/sites-env.mjs", "./node_modules/wrangler/bin/wrangler.js",
       "dev", "--config", "wrangler.local.json", "--local", "--persist-to", ".wrangler/state",
       "--ip", "127.0.0.1", "--inspector-port", "0", ...remaining, "--port", String(port)];
-  return {
-    server,
-    worker: ["--import", "./scripts/sites-env.mjs", "scripts/remotion-worker.mjs"],
-    // The renderer must use this server, including when npm run dev uses port 5173.
-    workerEnvironment: { ...environment, NOVEL_API_URL: `http://127.0.0.1:${port}` },
-  };
+  return { server, port };
 }
 
 export function startLocalProcesses(plan, {
   spawnProcess = spawn,
   killGroup = (pid, signal) => process.kill(-pid, signal),
   onError = console.error,
-  scheduleRestart = setTimeout,
-  cancelRestart = clearTimeout,
 } = {}) {
   const children = new Set();
   const completions = new Set();
   let stopping = false;
-  let restartTimer;
-  let restarts = 0;
   let finish;
   const done = new Promise((resolve) => { finish = resolve; });
 
@@ -54,7 +45,6 @@ export function startLocalProcesses(plan, {
   async function stop(code = 0) {
     if (stopping) return done;
     stopping = true;
-    if (restartTimer) cancelRestart(restartTimer);
     for (const child of children) signalChild(child, "SIGTERM");
     const forceStop = setTimeout(() => {
       for (const child of children) signalChild(child, "SIGKILL");
@@ -66,30 +56,18 @@ export function startLocalProcesses(plan, {
     return done;
   }
 
-  function restartWorker() {
-    if (stopping || restartTimer) return;
-    const milliseconds = Math.min(30_000, 1_000 * 2 ** Math.min(restarts++, 5));
-    onError(`Remotion worker will restart in ${milliseconds / 1000}s. The website remains available.`);
-    restartTimer = scheduleRestart(() => {
-      restartTimer = undefined;
-      if (!stopping) launch("Remotion worker", plan.worker, plan.workerEnvironment);
-    }, milliseconds);
-  }
-
   function launch(name, args, environment) {
     if (stopping) return;
     let child;
     try { child = spawnProcess(process.execPath, args, {
       cwd: projectRoot,
       env: environment,
-      // Detached process groups cannot read the foreground terminal. Ctrl-C is
-      // handled by this supervisor and forwarded to both complete process trees.
+      // Forward Ctrl-C to the complete process tree.
       stdio: ["ignore", "inherit", "inherit"],
       detached: process.platform !== "win32",
     }); } catch (error) {
       onError(`Could not start ${name}: ${error.message}`);
-      if (name === "Remotion worker") restartWorker();
-      else void stop(1);
+      void stop(1);
       return;
     }
     children.add(child);
@@ -104,14 +82,8 @@ export function startLocalProcesses(plan, {
       completions.delete(completion);
       complete();
       if (stopping) return;
-      if (name === "Remotion worker") {
-        // Also stop any orphaned Chromium children from this worker group.
-        signalChild(child, "SIGTERM");
-        restartWorker();
-      } else {
-        onError(`${name} stopped. Restart the app to start the website and video renderer.`);
-        void stop(code || 1);
-      }
+      onError(`${name} stopped. Restart the app to start the website.`);
+      void stop(code || 1);
     }
     child.once("close", childEnded);
     child.once("error", (error) => {
@@ -122,7 +94,6 @@ export function startLocalProcesses(plan, {
 
   try {
     launch("Website", plan.server, process.env);
-    launch("Remotion worker", plan.worker, plan.workerEnvironment);
   } catch (error) {
     onError(error.message);
     void stop(1);
@@ -132,7 +103,7 @@ export function startLocalProcesses(plan, {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const plan = localProcessPlan(process.argv[2], process.argv.slice(3));
-  console.log(`Starting the website and Remotion renderer at ${plan.workerEnvironment.NOVEL_API_URL}.`);
+  console.log(`Starting the website at http://127.0.0.1:${plan.port}.`);
   const app = startLocalProcesses(plan);
   const interrupt = () => { void app.stop(0); };
   process.once("SIGINT", interrupt);

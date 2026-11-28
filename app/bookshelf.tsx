@@ -9,8 +9,6 @@ import { genres, legacyGenreIds } from "@/lib/story-data.mjs";
 import { genreArtworkStyle } from "@/lib/genre-artwork";
 import { useGenres } from "./use-genres";
 import { Icon } from "./visual";
-import { BookVideo, type BookVideoState } from "./book-video";
-import type { PreviewSections } from "./story-preview";
 
 const samples = [
   "帰るつもりで、椅子を出した。",
@@ -27,13 +25,12 @@ const samples = [
   "橋は、渡ったあとから架かる。"
 ].map((title, index) => ({ id: null, number: -index - 1, title }));
 
-type OpenEdition = BookVideoState & {
+type OpenEdition = {
   story: Story;
   code: string;
   genre: string;
   genreId: string | null;
   imageUrl: string | null;
-  videoSections?: PreviewSections;
 };
 
 function savedCode() {
@@ -63,8 +60,8 @@ function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
     try {
       const response = await fetch(`/api/books/${book.id}/edition`, { cache: "no-store" });
       const data = await response.json() as { visit?: {
-        final: Story; code: string; genre: string; genreId: string | null; imageUrl: string | null; videoSections?: PreviewSections;
-      } & BookVideoState; error?: string };
+        final: Story; code: string; genre: string; genreId: string | null; imageUrl: string | null;
+      }; error?: string };
       if (!response.ok || !data.visit?.final) {
         throw new Error(data.error || "小説を開けませんでした。");
       }
@@ -74,10 +71,6 @@ function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
         genre: data.visit.genre,
         genreId: data.visit.genreId,
         imageUrl: data.visit.imageUrl,
-        videoSections: data.visit.videoSections,
-        remotionVideoStatus: data.visit.remotionVideoStatus,
-        remotionVideoMessage: data.visit.remotionVideoMessage,
-        remotionVideoUrl: data.visit.remotionVideoUrl,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "小説を開けませんでした。");
@@ -91,8 +84,6 @@ function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
       <p className="book-byline"><strong>{edition.story ? book.author : ""}さん</strong>が作った
         <strong>「{edition.genre}」</strong>の小説です。</p>
       <Reading story={edition.story} visit={edition} stage="完成した小説" final/>
-      <BookVideo bookId={book.id} initial={edition} poster={edition.imageUrl}
-        story={edition.story} sections={edition.videoSections}/>
     </> : <>
       <div className={`book-cover-preview${book.coverUrl ? " book-cover-preview-generated" : ""}`}
         data-genre={genreId ?? undefined} style={coverStyle}>
