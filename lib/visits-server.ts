@@ -442,7 +442,11 @@ export async function createSecondChapter(request: Request, code: string) {
       return problem("生成状態を解除できませんでした。しばらくしてからもう一度お試しください。", 503);
     }
     if (!(error instanceof GeminiStoryError)) throw error;
-    console.error("second_chapter_gemini_failed", { status: error.status });
+    const configuredModel = env.GEMINI_MODEL?.trim();
+    const model = !configuredModel ? "default" :
+      configuredModel === "gemini-3.1-flash-lite" ? "gemini-3.1-flash-lite" :
+      configuredModel === "gemini-2.5-flash" ? "gemini-2.5-flash" : "other";
+    console.error("second_chapter_gemini_failed", { status: error.status, model });
     if (error.status === 401 || error.status === 403) return problem("Gemini APIキーまたはアクセス権を確認してください。", 502);
     if (error.status === 429) return problem("Geminiの利用上限に達しました。時間をおいて再試行してください。", 503);
     if (error.status === 504) return problem("Geminiへの接続がタイムアウトしました。もう一度お試しください。", 504);

@@ -248,6 +248,38 @@ test("Gemini failures release the reservation without saving a template", async 
   assert.equal(current.final_story, row.final_story);
 });
 
+test("Gemini failure logs identify known model settings without exposing other values", async (t) => {
+  const current = { ...row };
+  const env = globalThis.__chapterTestEnv;
+  env.GEMINI_API_KEY = "test-only-key";
+  t.after(() => { delete env.GEMINI_API_KEY; delete env.GEMINI_MODEL; });
+  const errorLog = t.mock.method(console, "error", () => {});
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") return new Response(null, { status: 404 });
+    if (parsed.pathname === "/rest/v1/students") return Response.json(profiles.map((data) => ({ data })));
+    if (init.method === "PATCH") {
+      Object.assign(current, JSON.parse(init.body));
+      return Response.json([{ id: current.id }]);
+    }
+    return Response.json([current]);
+  });
+  for (const [setting, expected] of [
+    [undefined, "default"], ["gemini-2.5-flash", "gemini-2.5-flash"],
+    ["gemini-3.1-flash-lite", "gemini-3.1-flash-lite"], ["sensitive-test-value", "other"]
+  ]) {
+    if (setting === undefined) delete env.GEMINI_MODEL;
+    else env.GEMINI_MODEL = setting;
+    const response = await createSecondChapter(new Request("https://app.invalid", {
+      method: "POST", body: JSON.stringify({ genreId: "magical", studentCode: "K01" })
+    }), code);
+    assert.equal(response.status, 502);
+    assert.deepEqual(errorLog.mock.calls.at(-1).arguments, [
+      "second_chapter_gemini_failed", { status: 404, model: expected }
+    ]);
+  }
+});
+
 test("concurrent chapter creation makes only one Gemini request", async (t) => {
   const current = { ...row };
   globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
