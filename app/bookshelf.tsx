@@ -1,14 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import type { Book, Story } from "@/lib/visit-types";
 import { visitorKey } from "./experience-parts";
 import { Modal, readCode } from "./scanning";
-import { Reading } from "./scene";
 import { genres, legacyGenreIds } from "@/lib/story-data.mjs";
 import { genreArtworkStyle } from "@/lib/genre-artwork";
 import { useGenres } from "./use-genres";
-import { Icon } from "./visual";
 
 const samples = [
   "帰るつもりで、椅子を出した。",
@@ -33,6 +33,14 @@ type OpenEdition = {
   imageUrl: string | null;
 };
 
+type RotationGesture = {
+  pointerId: number;
+  centerX: number;
+  centerY: number;
+  lastAngle: number;
+  accumulatedAngle: number;
+};
+
 function savedCode() {
   try {
     return readCode(localStorage.getItem(visitorKey) ?? "", "session");
@@ -41,10 +49,38 @@ function savedCode() {
   }
 }
 
+function BookPrintContent({ book, edition, coverStyle }: {
+  book: Book; edition: OpenEdition; coverStyle: CSSProperties | undefined;
+}) {
+  const coverUrl = edition.imageUrl ?? book.coverUrl;
+  const paragraphs = edition.story.body.split(/\n{2,}/u).filter((paragraph) => paragraph.trim());
+  return <article className="book-print-preview">
+    <section className="book-print-cover" data-genre={edition.genreId ?? undefined} style={coverStyle}>
+      {coverUrl && <img src={coverUrl} alt={`${edition.story.title}の表紙画像`} />}
+      <div className="book-print-cover-copy">
+        <span>克 × 進</span>
+        <h2>{edition.story.title}</h2>
+        <p>{book.author} · {edition.genre}</p>
+      </div>
+    </section>
+    <section className="book-print-story">
+      <header className="book-print-story-heading">
+        <p>みんなの小説</p>
+        <h2>{edition.story.title}</h2>
+        <span>{book.author} · {edition.genre}</span>
+      </header>
+      <div className="book-print-body">
+        {paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}
+      </div>
+    </section>
+  </article>;
+}
+
 function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
   const [edition, setEdition] = useState<OpenEdition | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
   const genresCatalog = useGenres();
   const genreId = book.genreId
     ?? Object.entries(genres).find(([, [label]]) => label === book.genre)?.[0]
@@ -53,52 +89,54 @@ function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
   const genreBackgrounds = genreId ? genresCatalog?.[genreId]?.backgrounds : undefined;
   const coverStyle = genreArtworkStyle(genreId, book.id, genreBackgrounds);
 
-  async function openBook() {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const response = await fetch(`/api/books/${book.id}/edition`, { cache: "no-store" });
-      const data = await response.json() as { visit?: {
-        final: Story; code: string; genre: string; genreId: string | null; imageUrl: string | null;
-      }; error?: string };
-      if (!response.ok || !data.visit?.final) {
-        throw new Error(data.error || "小説を開けませんでした。");
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadEdition() {
+      setBusy(true);
+      setError("");
+      setEdition(null);
+      try {
+        const response = await fetch(`/api/books/${book.id}/edition`, { cache: "no-store", signal: controller.signal });
+        const data = await response.json() as { visit?: {
+          final: Story; code: string; genre: string; genreId: string | null; imageUrl: string | null;
+        }; error?: string };
+        if (!response.ok || !data.visit?.final) {
+          throw new Error(data.error || "小説を開けませんでした。");
+        }
+        setEdition({
+          story: data.visit.final,
+          code: data.visit.code,
+          genre: data.visit.genre,
+          genreId: data.visit.genreId,
+          imageUrl: data.visit.imageUrl,
+        });
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : "小説を開けませんでした。");
+        }
+      } finally {
+        if (!controller.signal.aborted) setBusy(false);
       }
-      setEdition({
-        story: data.visit.final,
-        code: data.visit.code,
-        genre: data.visit.genre,
-        genreId: data.visit.genreId,
-        imageUrl: data.visit.imageUrl,
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "小説を開けませんでした。");
-    } finally {
-      setBusy(false);
     }
-  }
+    void loadEdition();
+    return () => controller.abort();
+  }, [book.id, retry]);
 
-  return <Modal title={edition ? "出会いの本棚" : book.title} wide={Boolean(edition)} onClose={onClose}>
-    {edition ? <>
-      <p className="book-byline"><strong>{edition.story ? book.author : ""}さん</strong>が作った
-        <strong>「{edition.genre}」</strong>の小説です。</p>
-      <Reading story={edition.story} visit={edition} stage="完成した小説" final/>
-    </> : <>
-      <div className={`book-cover-preview${book.coverUrl ? " book-cover-preview-generated" : ""}`}
-        data-genre={genreId ?? undefined} style={coverStyle}>
-        {book.coverUrl && <img className="book-cover-preview-image" src={book.coverUrl}
-          alt={`${book.title}の生成カバー`} />}
-        <Icon name="spark" size={24}/>
-        <p className="vertical-type">{book.title}</p>
-        <span>{book.genre}</span>
-      </div>
-      <p className="book-byline"><strong>{book.author}さん</strong>が作った
-        <strong>「{book.genre}」</strong>の小説です。</p>
-      <button className="button button-primary full-width" type="button" disabled={busy} onClick={() => void openBook()}>
-        {busy ? "小説を開いています" : "小説を開く"}
+  return <Modal title="印刷用プレビュー" wide onClose={onClose}>
+    {busy && <p role="status">印刷用データを準備しています。</p>}
+    {error && <>
+      <p className="feedback" role="alert">{error}</p>
+      <button className="button button-secondary" type="button" onClick={() => setRetry((value) => value + 1)}>再読み込み</button>
+    </>}
+    {edition && <>
+      <p className="book-print-note">表紙と本文を印刷用に整えました。印刷ボタンから印刷、またはPDFとして保存できます。</p>
+      <BookPrintContent book={book} edition={edition} coverStyle={coverStyle}/>
+      <button className="button button-primary full-width book-print-action" type="button" onClick={() => window.print()}>
+        印刷する
       </button>
-      {error && <p className="feedback" role="alert">{error}</p>}
+      {createPortal(<div className="book-print-root">
+        <BookPrintContent book={book} edition={edition} coverStyle={coverStyle}/>
+      </div>, document.body)}
     </>}
   </Modal>;
 }
@@ -109,6 +147,8 @@ export function Bookshelf({ variant = "shelf" }: { variant?: "shelf" | "contents
   const [selected, setSelected] = useState<Book | null>(null);
   const [failed, setFailed] = useState(false);
   const [demo, setDemo] = useState(false);
+  const [rotation, setRotation] = useState({ collection: "", offset: 0 });
+  const rotationGesture = useRef<RotationGesture | null>(null);
   useEffect(() => {
     let live = true;
     let loading = false;
@@ -138,6 +178,62 @@ export function Bookshelf({ variant = "shelf" }: { variant?: "shelf" | "contents
   }, []);
 
   const displayed = demo ? samples : books || [];
+  const allJourneyBooks = demo ? samples : (books || []).slice().reverse();
+  const collection = `${demo ? "demo" : books?.[0]?.id ?? "empty"}:${allJourneyBooks.length}`;
+  const rotationOffset = rotation.collection === collection ? rotation.offset : 0;
+  const journeyStart = allJourneyBooks.length > 12
+    ? (allJourneyBooks.length - 12 + rotationOffset) % allJourneyBooks.length
+    : 0;
+  const journeyBooks = Array.from({ length: Math.min(12, allJourneyBooks.length) }, (_, index) =>
+    allJourneyBooks[(journeyStart + index) % allJourneyBooks.length]);
+
+  function rotate(direction: 1 | -1) {
+    const total = allJourneyBooks.length;
+    if (total <= 12) return;
+    setRotation((current) => {
+      const offset = current.collection === collection ? current.offset : 0;
+      return { collection, offset: (offset + direction + total) % total };
+    });
+  }
+
+  function startRotation(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button"))) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const centerX = bounds.left + bounds.width / 2;
+    const centerY = bounds.top + bounds.height / 2;
+    rotationGesture.current = {
+      pointerId: event.pointerId,
+      centerX,
+      centerY,
+      lastAngle: Math.atan2(event.clientY - centerY, event.clientX - centerX),
+      accumulatedAngle: 0,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveRotation(event: ReactPointerEvent<HTMLDivElement>) {
+    const gesture = rotationGesture.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const angle = Math.atan2(event.clientY - gesture.centerY, event.clientX - gesture.centerX);
+    let delta = angle - gesture.lastAngle;
+    if (delta > Math.PI) delta -= Math.PI * 2;
+    if (delta < -Math.PI) delta += Math.PI * 2;
+    gesture.lastAngle = angle;
+    gesture.accumulatedAngle += delta;
+    const step = Math.PI / 6;
+    while (gesture.accumulatedAngle >= step) {
+      gesture.accumulatedAngle -= step;
+      rotate(1);
+    }
+    while (gesture.accumulatedAngle <= -step) {
+      gesture.accumulatedAngle += step;
+      rotate(-1);
+    }
+  }
+
+  function endRotation(event: ReactPointerEvent<HTMLDivElement>) {
+    if (rotationGesture.current?.pointerId === event.pointerId) rotationGesture.current = null;
+  }
 
   return <section className={`bookshelf${variant === "contents" ? " bookshelf-contents" : ""}`} aria-labelledby="bookshelf-title">
     <header className="bookshelf-heading">
@@ -148,28 +244,51 @@ export function Bookshelf({ variant = "shelf" }: { variant?: "shelf" | "contents
           : <h1 id="bookshelf-title">出会いの本棚</h1>}
       </div>
       <p>{demo ? "展示見本" : books ? `完成した小説　${books.length}冊` : failed ? "本棚を読み込み直しています" : "本棚を開いています"}
-        {!demo && Boolean(books?.length) && <small>題名を押して読む</small>}
+        {!demo && Boolean(books?.length) && <small>{variant === "contents" ? "表紙を押して印刷プレビュー · 最新12冊" : "題名を押して読む"}</small>}
       </p>
     </header>
-    {displayed.length ? variant === "contents" ? <ol className="contents-grid" aria-label={demo ? "見本の小説" : "完成した小説"}>
-      {displayed.map((book, index) => {
-        const { id, number, title } = book;
-        const own = id !== null && id === ownBookId;
-        const cover = <span className="contents-cover">
-          {book.id !== null && book.coverUrl && <img src={book.coverUrl} alt="" loading="lazy"/>}
-          <span className="contents-number">{String(index + 1).padStart(2, "0")}</span>
-          {own && <span className="contents-owner">あなたの小説</span>}
-          <span className="contents-title vertical-type">{title}</span>
-          <span className="contents-meta">{id === null ? "展示見本" : `${book.author} · ${book.genre}`}</span>
-        </span>;
-        return <li className="contents-entry" key={id ?? number}>
-          {id !== null
-            ? <button type="button" aria-haspopup="dialog" aria-label={`${title}。${book.author}さん、${book.genre}の小説を読む`}
-                onClick={() => setSelected(book)}>{cover}</button>
-            : <div>{cover}</div>}
-        </li>;
-      })}
-    </ol> : <ol className="spine-shelf" aria-label={demo ? "見本の小説の題名" : "完成した小説の題名"}>
+    {variant === "contents" ? <>
+      <div className="journey-gallery" onPointerDown={startRotation} onPointerMove={moveRotation}
+        onPointerUp={endRotation} onPointerCancel={endRotation}>
+        <div className="journey-center" aria-hidden="true">
+          <span>克 × 進</span>
+          <strong>みんなの<br/>小説</strong>
+          <small>{demo ? "展示見本12冊" : books?.length ? `${journeyBooks.length}冊を表示 / 全${books.length}冊` : "新しい物語を待っています"}</small>
+        </div>
+        <ol className="journey-orbit" aria-label="みんなの小説">
+          {Array.from({ length: 12 }, (_, index) => {
+            const book = journeyBooks[index];
+            const hasBook = book !== undefined && book.id !== null;
+            const own = hasBook && book.id === ownBookId;
+            const title = book?.title;
+            const cover = <span className="journey-cover"
+              style={hasBook ? genreArtworkStyle(book.genreId, book.id) : undefined}>
+              {hasBook && book.coverUrl && <img src={book.coverUrl} alt="" loading="lazy"/>}
+              {own && <span className="journey-owner">あなた</span>}
+              {title
+                ? <span className="journey-title">{title}</span>
+                : <span className="journey-placeholder">次の一冊</span>}
+              {hasBook && <span className="journey-author">{book.author}</span>}
+            </span>;
+            return <li className={`journey-item${index === journeyBooks.length - 1 && hasBook ? " journey-item-new" : ""}`}
+              key={hasBook ? book.id : `empty-${index}`}>
+              {hasBook
+                ? <button type="button" aria-haspopup="dialog"
+                    aria-label={`${book.title}。${book.author}さんの小説を印刷用プレビューで開く`}
+                    onClick={() => setSelected(book)}>{cover}</button>
+                : <div aria-label={title ?? "次の一冊"}>{cover}</div>}
+            </li>;
+          })}
+        </ol>
+      </div>
+      <div className="journey-controls">
+        <p>背景を長押しして円を回すか、ボタンで作品を巡れます。</p>
+        <button className="button button-secondary" type="button" disabled={allJourneyBooks.length <= 12}
+          onClick={() => rotate(-1)} aria-label="反時計回りに小説を巡る">↺ 前の小説</button>
+        <button className="button button-primary" type="button" disabled={allJourneyBooks.length <= 12}
+          onClick={() => rotate(1)} aria-label="時計回りに小説を巡る">↻ 時計回りに回す</button>
+      </div>
+    </> : displayed.length ? <ol className="spine-shelf" aria-label={demo ? "見本の小説の題名" : "完成した小説の題名"}>
       {displayed.map((book, index) => {
         const { id, number, title } = book;
         const own = id !== null && id === ownBookId;
