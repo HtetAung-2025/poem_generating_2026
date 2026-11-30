@@ -103,7 +103,7 @@ function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
   </Modal>;
 }
 
-export function Bookshelf() {
+export function Bookshelf({ variant = "shelf" }: { variant?: "shelf" | "contents" }) {
   const [books, setBooks] = useState<Book[] | null>(null);
   const [ownBookId, setOwnBookId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Book | null>(null);
@@ -139,17 +139,37 @@ export function Bookshelf() {
 
   const displayed = demo ? samples : books || [];
 
-  return <section className="bookshelf" aria-labelledby="bookshelf-title">
+  return <section className={`bookshelf${variant === "contents" ? " bookshelf-contents" : ""}`} aria-labelledby="bookshelf-title">
     <header className="bookshelf-heading">
       <div>
-        <span>克×進</span>
-        <h1 id="bookshelf-title">出会いの本棚</h1>
+        <span>{variant === "contents" ? "みんなの物語 · CONTENTS" : "克×進"}</span>
+        {variant === "contents"
+          ? <h2 id="bookshelf-title">みんなの小説</h2>
+          : <h1 id="bookshelf-title">出会いの本棚</h1>}
       </div>
       <p>{demo ? "展示見本" : books ? `完成した小説　${books.length}冊` : failed ? "本棚を読み込み直しています" : "本棚を開いています"}
         {!demo && Boolean(books?.length) && <small>題名を押して読む</small>}
       </p>
     </header>
-    {displayed.length ? <ol className="spine-shelf" aria-label={demo ? "見本の小説の題名" : "完成した小説の題名"}>
+    {displayed.length ? variant === "contents" ? <ol className="contents-grid" aria-label={demo ? "見本の小説" : "完成した小説"}>
+      {displayed.map((book, index) => {
+        const { id, number, title } = book;
+        const own = id !== null && id === ownBookId;
+        const cover = <span className="contents-cover">
+          {book.id !== null && book.coverUrl && <img src={book.coverUrl} alt="" loading="lazy"/>}
+          <span className="contents-number">{String(index + 1).padStart(2, "0")}</span>
+          {own && <span className="contents-owner">あなたの小説</span>}
+          <span className="contents-title vertical-type">{title}</span>
+          <span className="contents-meta">{id === null ? "展示見本" : `${book.author} · ${book.genre}`}</span>
+        </span>;
+        return <li className="contents-entry" key={id ?? number}>
+          {id !== null
+            ? <button type="button" aria-haspopup="dialog" aria-label={`${title}。${book.author}さん、${book.genre}の小説を読む`}
+                onClick={() => setSelected(book)}>{cover}</button>
+            : <div>{cover}</div>}
+        </li>;
+      })}
+    </ol> : <ol className="spine-shelf" aria-label={demo ? "見本の小説の題名" : "完成した小説の題名"}>
       {displayed.map((book, index) => {
         const { id, number, title } = book;
         const own = id !== null && id === ownBookId;

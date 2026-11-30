@@ -6,6 +6,7 @@ import { categories, genres } from "@/lib/story-data.mjs";
 import type { Visit } from "@/lib/visit-types";
 import { CameraScanner, displayCode, readCode } from "./scanning";
 import { IdFigure } from "./visual";
+import { Bookshelf } from "./bookshelf";
 
 type Candidate = { studentCode: string; studentName: string; temporary: boolean; reason: string };
 type Chapter = {
@@ -301,6 +302,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       </>}
       <button className="text-button" type="button" disabled={busy} onClick={reset}>別のIDを読み取る</button>
     </>}
+    <Bookshelf variant="contents"/>
     {error && <p className="feedback" role="alert">{error}</p>}
   </div>;
 }
