@@ -26,6 +26,7 @@ export type Book = {
   genre: string;
   genreId: string | null;
   coverUrl: string | null;
+  chapter?: "second";
 };
 export type Visit = {
   code: string;

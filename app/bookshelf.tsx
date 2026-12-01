@@ -96,7 +96,8 @@ function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
       setError("");
       setEdition(null);
       try {
-        const response = await fetch(`/api/books/${book.id}/edition`, { cache: "no-store", signal: controller.signal });
+        const path = book.chapter === "second" ? "second-chapter" : "edition";
+        const response = await fetch(`/api/books/${book.id}/${path}`, { cache: "no-store", signal: controller.signal });
         const data = await response.json() as { visit?: {
           final: Story; code: string; genre: string; genreId: string | null; imageUrl: string | null;
         }; error?: string };
@@ -120,7 +121,7 @@ function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
     }
     void loadEdition();
     return () => controller.abort();
-  }, [book.id, retry]);
+  }, [book.id, book.chapter, retry]);
 
   return <Modal title="印刷用プレビュー" wide onClose={onClose}>
     {busy && <p role="status">印刷用データを準備しています。</p>}
@@ -159,7 +160,7 @@ export function Bookshelf({ variant = "shelf" }: { variant?: "shelf" | "contents
         const code = savedCode();
         const headers = new Headers();
         if (code) headers.set("X-Visitor-Code", code);
-        const response = await fetch("/api/books", { cache: "no-store", headers });
+        const response = await fetch(variant === "contents" ? "/api/gallery" : "/api/books", { cache: "no-store", headers });
         if (!response.ok) throw Error("books");
         const { books, ownBookId } = await response.json() as { books: Book[]; ownBookId: string | null };
         if (live) { setBooks(books); setOwnBookId(ownBookId); setFailed(false); }
@@ -175,14 +176,14 @@ export function Bookshelf({ variant = "shelf" }: { variant?: "shelf" | "contents
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", load);
     };
-  }, []);
+  }, [variant]);
 
   const displayed = demo ? samples : books || [];
   const allJourneyBooks = demo ? samples : (books || []).slice().reverse();
-  const collection = `${demo ? "demo" : books?.[0]?.id ?? "empty"}:${allJourneyBooks.length}`;
+  const collection = `${demo ? "demo" : `${books?.[0]?.id ?? "empty"}:${books?.[0]?.chapter ?? "first"}`}:${allJourneyBooks.length}`;
   const rotationOffset = rotation.collection === collection ? rotation.offset : 0;
   const journeyStart = allJourneyBooks.length > 12
-    ? (allJourneyBooks.length - 12 + rotationOffset) % allJourneyBooks.length
+    ? (allJourneyBooks.length - 12 - rotationOffset + allJourneyBooks.length) % allJourneyBooks.length
     : 0;
   const journeyBooks = Array.from({ length: Math.min(12, allJourneyBooks.length) }, (_, index) =>
     allJourneyBooks[(journeyStart + index) % allJourneyBooks.length]);
@@ -243,11 +244,13 @@ export function Bookshelf({ variant = "shelf" }: { variant?: "shelf" | "contents
           ? <h2 id="bookshelf-title">みんなの小説</h2>
           : <h1 id="bookshelf-title">出会いの本棚</h1>}
       </div>
-      <p>{demo ? "展示見本" : books ? `完成した小説　${books.length}冊` : failed ? "本棚を読み込み直しています" : "本棚を開いています"}
+      <p>{demo ? "展示見本" : failed ? "本棚を読み込み直しています" : books ? `完成した小説　${books.length}冊` : "本棚を開いています"}
         {!demo && Boolean(books?.length) && <small>{variant === "contents" ? "表紙を押して印刷プレビュー · 最新12冊" : "題名を押して読む"}</small>}
       </p>
     </header>
     {variant === "contents" ? <>
+      <p className="journey-mobile-hint">横にスクロールして全体をご覧ください。</p>
+      <div className="journey-scroll" tabIndex={0} aria-label="小説の円形一覧">
       <div className="journey-gallery" onPointerDown={startRotation} onPointerMove={moveRotation}
         onPointerUp={endRotation} onPointerCancel={endRotation}>
         <div className="journey-center" aria-hidden="true">
@@ -261,25 +264,29 @@ export function Bookshelf({ variant = "shelf" }: { variant?: "shelf" | "contents
             const hasBook = book !== undefined && book.id !== null;
             const own = hasBook && book.id === ownBookId;
             const title = book?.title;
-            const cover = <span className="journey-cover"
-              style={hasBook ? genreArtworkStyle(book.genreId, book.id) : undefined}>
-              {hasBook && book.coverUrl && <img src={book.coverUrl} alt="" loading="lazy"/>}
-              {own && <span className="journey-owner">あなた</span>}
-              {title
-                ? <span className="journey-title">{title}</span>
-                : <span className="journey-placeholder">次の一冊</span>}
-              {hasBook && <span className="journey-author">{book.author}</span>}
-            </span>;
+            const cover = <>
+              <span className="journey-label">
+                <span className="journey-slot">{String(index + 1).padStart(2, "0")}</span>
+                <span className="journey-title">{title ?? "次の一冊"}</span>
+              </span>
+              <span className="journey-cover">
+                {hasBook && book.coverUrl && <img src={book.coverUrl} alt="" loading="lazy"/>}
+                {own && <span className="journey-owner">あなた</span>}
+                {hasBook && !book.coverUrl && <span className="journey-placeholder">表紙準備中</span>}
+              </span>
+            </>;
             return <li className={`journey-item${index === journeyBooks.length - 1 && hasBook ? " journey-item-new" : ""}`}
-              key={hasBook ? book.id : `empty-${index}`}>
+              key={hasBook ? `${book.chapter ?? "first"}-${book.id}` : `empty-${index}`}>
               {hasBook
                 ? <button type="button" aria-haspopup="dialog"
+                    title={book.title}
                     aria-label={`${book.title}。${book.author}さんの小説を印刷用プレビューで開く`}
                     onClick={() => setSelected(book)}>{cover}</button>
                 : <div aria-label={title ?? "次の一冊"}>{cover}</div>}
             </li>;
           })}
         </ol>
+      </div>
       </div>
       <div className="journey-controls">
         <p>背景を長押しして円を回すか、ボタンで作品を巡れます。</p>
@@ -310,6 +317,6 @@ export function Bookshelf({ variant = "shelf" }: { variant?: "shelf" | "contents
         {demo ? "展示の本棚に戻る" : "展示見本を見る"}
       </button>
     </div>}
-    {selected && <BookReader key={selected.id} book={selected} onClose={() => setSelected(null)}/>}
+    {selected && <BookReader key={`${selected.chapter ?? "first"}-${selected.id}`} book={selected} onClose={() => setSelected(null)}/>}
   </section>;
 }

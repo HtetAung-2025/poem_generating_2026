@@ -116,7 +116,8 @@ globalThis.__chapterTestEnv = { SUPABASE_URL: "https://example.supabase.invalid"
 new Function("module", "exports", "require", bundle.outputFiles[0].text)(
   compiled, compiled.exports, createRequire(import.meta.url),
 );
-const { readSecondChapter, createSecondChapter, generateSecondChapterImage, readSecondChapterImage } = compiled.exports;
+const { readSecondChapter, createSecondChapter, generateSecondChapterImage, readSecondChapterImage,
+  readGalleryBooks, readGallerySecondChapter, readGallerySecondChapterCover } = compiled.exports;
 const code = "AB23456789";
 const geminiResponse = {
   title: "窓辺の手紙",
@@ -128,6 +129,77 @@ const row = {
   final_story: JSON.stringify({ title: "前の小説", body: "前の物語", count: 4, accent: "original", videoLines: [] }),
   second_chapter: null, finished_at: 1, video_status: "idle",
 };
+
+test("gallery combines completed chapters in completion order without exposing reception codes", async (t) => {
+  const first = { ...row, finished_at: 100, second_chapter: JSON.stringify({
+    title: "第二章", genreId: "magical", studentCode: "K01", studentName: "学生", sections: ["本文"],
+    completedAt: 200, illustration: { status: "ready", key: `ai-images/${row.id}/cover.jpg` }
+  }) };
+  const generating = { ...row, id: "22222222-2222-4222-8222-222222222222", code: "BC23456789",
+    final_story: null, second_chapter: JSON.stringify({ kind: "generating", job: "job", started: 300 }) };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname.startsWith("/storage/")) return new Response("image", { headers: { "Content-Type": "image/jpeg" } });
+    assert.equal(parsed.pathname, "/rest/v1/visits");
+    return Response.json(parsed.searchParams.has("id") ? [first] : [first, generating]);
+  });
+  const response = await readGalleryBooks(new Request("https://app.invalid", { headers: { "X-Visitor-Code": code } }));
+  const data = await response.json();
+  assert.equal(data.ownBookId, row.id);
+  assert.deepEqual(data.books.map((book) => book.title), ["第二章", "前の小説"]);
+  assert.deepEqual(data.books.map((book) => book.number), [2, 1]);
+  assert.equal(data.books[0].coverUrl, `/api/books/${row.id}/second-chapter/cover`);
+  assert.equal(data.books[0].chapter, "second");
+  assert.ok(!JSON.stringify(data).includes(code));
+  const edition = await (await readGallerySecondChapter(row.id)).json();
+  assert.equal(edition.visit.final.body, "本文");
+  assert.equal(edition.visit.imageUrl, data.books[0].coverUrl);
+  assert.equal(edition.visit.code, row.id);
+  assert.equal((await readGallerySecondChapterCover(new Request("https://app.invalid"), row.id)).status, 200);
+});
+
+test("gallery fetches additional Supabase pages before choosing the newest works", async (t) => {
+  const generating = { ...row, final_story: null, second_chapter: JSON.stringify({ kind: "generating", job: "job", started: 1 }) };
+  const latest = { ...row, final_story: null, second_chapter: JSON.stringify({
+    title: "最新の小説", genreId: "magical", studentCode: "K01", studentName: "学生",
+    sections: ["本文"], completedAt: 123
+  }) };
+  const offsets = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const offset = Number(new URL(url).searchParams.get("offset"));
+    offsets.push(offset);
+    return Response.json(offset === 0 ? Array.from({ length: 500 }, () => generating) : [latest]);
+  });
+  const data = await (await readGalleryBooks(new Request("https://app.invalid"))).json();
+  assert.deepEqual(offsets, [0, 500]);
+  assert.deepEqual(data.books.map((book) => book.title), ["最新の小説"]);
+});
+
+test("gallery reads both kinds of saved work from local D1", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  for (const file of ["0000_visits.sql", "0001_booth_books.sql", "0002_second_chapter.sql"]) {
+    db.exec(readFileSync(new URL(`../drizzle/${file}`, import.meta.url), "utf8"));
+  }
+  db.prepare(`INSERT INTO visits (id, code, creation_key, selections, genre, original, encounters, current,
+    visitor_name, final_story, finished_at, second_chapter) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    row.id, code, "key", "{}", "哲学", "null", "[]", "null", "来場者", row.final_story, 100,
+    JSON.stringify({ title: "新しい小説", genreId: "magical", studentCode: "K01", studentName: "学生",
+      sections: ["本文"], completedAt: 200 })
+  );
+  const env = globalThis.__chapterTestEnv;
+  const { SUPABASE_URL, SUPABASE_SECRET_KEY } = env;
+  delete env.SUPABASE_URL;
+  delete env.SUPABASE_SECRET_KEY;
+  env.DB = { prepare: (sql) => ({ all: async () => ({ results: db.prepare(sql).all() }) }) };
+  t.after(() => {
+    env.SUPABASE_URL = SUPABASE_URL;
+    env.SUPABASE_SECRET_KEY = SUPABASE_SECRET_KEY;
+    delete env.DB;
+    db.close();
+  });
+  const data = await (await readGalleryBooks(new Request("https://app.invalid"))).json();
+  assert.deepEqual(data.books.map((book) => book.title), ["新しい小説", "前の小説"]);
+});
 
 test("chapter creation keeps the existing novel and subsequent reads restore the chapter", async (t) => {
   const current = { ...row };
@@ -168,6 +240,7 @@ test("chapter creation keeps the existing novel and subsequent reads restore the
   assert.equal(first.chapter.title, geminiResponse.title);
   assert.deepEqual(first.chapter.sections, Object.values(geminiResponse.sections));
   assert.equal(current.final_story, row.final_story);
+  assert.ok(JSON.parse(current.second_chapter).completedAt > 0);
   const read = await (await readSecondChapter(new Request("https://app.invalid"), code)).json();
   assert.deepEqual(read.chapter, first.chapter);
   assert.deepEqual((await (await create()).json()).chapter, first.chapter);

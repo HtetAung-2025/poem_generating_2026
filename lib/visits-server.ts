@@ -38,6 +38,7 @@ type SecondChapter = {
   temporary?: boolean;
   title: string;
   sections: string[];
+  completedAt?: number;
   illustration?: Illustration;
 };
 type ChapterGeneration = { kind: "generating"; job: string; started: number };
@@ -454,7 +455,8 @@ export async function createSecondChapter(request: Request, code: string) {
   }
   const chapter: SecondChapter = {
     genreId: input.genreId, studentCode: reservation.student.studentCode, studentName: reservation.student.studentName,
-    temporary: reservation.student.temporary, title: generated.title, sections: generated.text.split("\n\n")
+    temporary: reservation.student.temporary, title: generated.title, sections: generated.text.split("\n\n"),
+    completedAt: Date.now()
   };
   if (!await finishChapterGeneration(code, reservation.job, chapter)) {
     console.error("second_chapter_generation_save_failed");
@@ -520,6 +522,99 @@ export async function readBooks(request?: Request) {
   })),
     ownBookId: results.find(({ own }) => own === 1)?.id ?? null
   });
+}
+
+export async function readGalleryBooks(request: Request) {
+  type GalleryRow = Pick<VisitRow, "id" | "code" | "final_story" | "second_chapter" | "visitor_name" | "genre" | "original" | "finished_at"> & {
+    created_at?: string;
+  };
+  let rows: GalleryRow[];
+  if (getSupabaseConfig()) {
+    rows = [];
+    const pageSize = 500;
+    for (let offset = 0; ; offset += pageSize) {
+      const page = await supabaseRows<GalleryRow>("visits", new URLSearchParams({
+        select: "id,code,final_story,second_chapter,visitor_name,genre,original,finished_at,created_at",
+        or: "(final_story.not.is.null,second_chapter.not.is.null)",
+        order: "id.asc", limit: String(pageSize), offset: String(offset)
+      }));
+      rows.push(...page);
+      if (page.length < pageSize) break;
+    }
+  } else {
+    const result = await db().prepare(`
+      SELECT id, code, final_story, second_chapter, visitor_name, genre, original, finished_at
+      FROM visits WHERE final_story IS NOT NULL OR second_chapter IS NOT NULL
+    `).all<GalleryRow>();
+    rows = result.results;
+  }
+  const books: (Book & { completedAt: number })[] = [];
+  for (const row of rows) {
+    if (row.final_story) {
+      const story = JSON.parse(row.final_story) as SavedFinalStory;
+      const original = row.original ? JSON.parse(row.original) as Original | null : null;
+      books.push({
+        id: row.id, number: 0, title: story.title, author: row.visitor_name, genre: row.genre,
+        genreId: original?.scene?.genre?.id ?? genreIdsByLabel.get(row.genre) ?? null,
+        coverUrl: story.illustration?.status === "ready" && story.illustration.key?.startsWith(IMAGE_OBJECT_PREFIX)
+          ? `/api/books/${row.id}/cover` : null,
+        completedAt: row.finished_at ?? 0
+      });
+    }
+    if (row.second_chapter) {
+      const chapter = JSON.parse(row.second_chapter) as ChapterState;
+      if (!isChapterGeneration(chapter)) {
+        const genreId = chapter.genreId;
+        const genre = Object.hasOwn(genres, genreId) ? genres[genreId as keyof typeof genres][0] : genreId;
+        books.push({
+          id: row.id, number: 0, title: chapter.title, author: row.visitor_name, genre, genreId,
+          chapter: "second",
+          coverUrl: chapter.illustration?.status === "ready" &&
+            chapter.illustration.key?.startsWith(`${IMAGE_OBJECT_PREFIX}${row.id}/`)
+            ? `/api/books/${row.id}/second-chapter/cover` : null,
+          completedAt: chapter.completedAt ?? (row.created_at ? Date.parse(row.created_at) || 0 : 0)
+        });
+      }
+    }
+  }
+  books.sort((a, b) => b.completedAt - a.completedAt || a.id.localeCompare(b.id) ||
+    (a.chapter ?? "").localeCompare(b.chapter ?? ""));
+  const code = request.headers.get("X-Visitor-Code") ?? "";
+  return json({
+    books: books.map((book, index) => ({
+      id: book.id, number: books.length - index, title: book.title, author: book.author,
+      genre: book.genre, genreId: book.genreId, coverUrl: book.coverUrl,
+      ...(book.chapter ? { chapter: book.chapter } : {})
+    })),
+    ownBookId: rows.find((row) => row.code === code)?.id ?? null
+  });
+}
+
+export async function readGallerySecondChapter(id: string) {
+  const row = await lookupById(id);
+  if (!row?.second_chapter) return unknownVisit();
+  const chapter = JSON.parse(row.second_chapter) as ChapterState;
+  if (isChapterGeneration(chapter)) return unknownVisit();
+  const genreId = chapter.genreId;
+  return json({ visit: {
+    final: { title: chapter.title, body: chapter.sections.join("\n\n"), count: chapter.sections.join("").length, accent: "", videoLines: [] },
+    code: row.id, genre: Object.hasOwn(genres, genreId) ? genres[genreId as keyof typeof genres][0] : genreId,
+    genreId, imageUrl: chapter.illustration?.status === "ready" &&
+      chapter.illustration.key?.startsWith(`${IMAGE_OBJECT_PREFIX}${row.id}/`)
+      ? `/api/books/${row.id}/second-chapter/cover` : null
+  } });
+}
+
+export async function readGallerySecondChapterCover(request: Request, id: string) {
+  const row = await lookupById(id);
+  if (!row?.second_chapter) return unknownVisit();
+  const chapter = JSON.parse(row.second_chapter) as ChapterState;
+  if (isChapterGeneration(chapter)) return unknownVisit();
+  const key = chapter.illustration?.key;
+  if (chapter.illustration?.status !== "ready" || !key?.startsWith(`${IMAGE_OBJECT_PREFIX}${row.id}/`)) {
+    return problem("表紙はまだ準備できていません。", 404);
+  }
+  return readIllustrationObject(request, key);
 }
 
 async function usedFinalTitles(currentId: string): Promise<string[]> {
