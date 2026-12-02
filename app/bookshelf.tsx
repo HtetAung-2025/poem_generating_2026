@@ -2,13 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import type { Book, Story } from "@/lib/visit-types";
 import { visitorKey } from "./experience-parts";
 import { Modal, readCode } from "./scanning";
-import { genres, legacyGenreIds } from "@/lib/story-data.mjs";
-import { genreArtworkStyle } from "@/lib/genre-artwork";
-import { useGenres } from "./use-genres";
 
 const samples = [
   "帰るつもりで、椅子を出した。",
@@ -28,8 +25,6 @@ const samples = [
 type OpenEdition = {
   story: Story;
   code: string;
-  genre: string;
-  genreId: string | null;
   imageUrl: string | null;
 };
 
@@ -49,25 +44,23 @@ function savedCode() {
   }
 }
 
-function BookPrintContent({ book, edition, coverStyle }: {
-  book: Book; edition: OpenEdition; coverStyle: CSSProperties | undefined;
-}) {
+function BookPrintContent({ book, edition }: { book: Book; edition: OpenEdition }) {
   const coverUrl = edition.imageUrl ?? book.coverUrl;
   const paragraphs = edition.story.body.split(/\n{2,}/u).filter((paragraph) => paragraph.trim());
   return <article className="book-print-preview">
-    <section className="book-print-cover" data-genre={edition.genreId ?? undefined} style={coverStyle}>
+    <section className="book-print-cover">
       {coverUrl && <img src={coverUrl} alt={`${edition.story.title}の表紙画像`} />}
       <div className="book-print-cover-copy">
         <span>克 × 進</span>
         <h2>{edition.story.title}</h2>
-        <p>{book.author} · {edition.genre}</p>
+        <p>{book.author}</p>
       </div>
     </section>
     <section className="book-print-story">
       <header className="book-print-story-heading">
         <p>みんなの小説</p>
         <h2>{edition.story.title}</h2>
-        <span>{book.author} · {edition.genre}</span>
+        <span>{book.author}</span>
       </header>
       <div className="book-print-body">
         {paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}
@@ -81,13 +74,6 @@ function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const genresCatalog = useGenres();
-  const genreId = book.genreId
-    ?? Object.entries(genres).find(([, [label]]) => label === book.genre)?.[0]
-    ?? legacyGenreIds[book.genre]
-    ?? null;
-  const genreBackgrounds = genreId ? genresCatalog?.[genreId]?.backgrounds : undefined;
-  const coverStyle = genreArtworkStyle(genreId, book.id, genreBackgrounds);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -99,7 +85,7 @@ function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
         const path = book.chapter === "second" ? "second-chapter" : "edition";
         const response = await fetch(`/api/books/${book.id}/${path}`, { cache: "no-store", signal: controller.signal });
         const data = await response.json() as { visit?: {
-          final: Story; code: string; genre: string; genreId: string | null; imageUrl: string | null;
+          final: Story; code: string; imageUrl: string | null;
         }; error?: string };
         if (!response.ok || !data.visit?.final) {
           throw new Error(data.error || "小説を開けませんでした。");
@@ -107,8 +93,6 @@ function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
         setEdition({
           story: data.visit.final,
           code: data.visit.code,
-          genre: data.visit.genre,
-          genreId: data.visit.genreId,
           imageUrl: data.visit.imageUrl,
         });
       } catch (err) {
@@ -131,12 +115,12 @@ function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
     </>}
     {edition && <>
       <p className="book-print-note">表紙と本文を印刷用に整えました。印刷ボタンから印刷、またはPDFとして保存できます。</p>
-      <BookPrintContent book={book} edition={edition} coverStyle={coverStyle}/>
+      <BookPrintContent book={book} edition={edition}/>
       <button className="button button-primary full-width book-print-action" type="button" onClick={() => window.print()}>
         印刷する
       </button>
       {createPortal(<div className="book-print-root">
-        <BookPrintContent book={book} edition={edition} coverStyle={coverStyle}/>
+        <BookPrintContent book={book} edition={edition}/>
       </div>, document.body)}
     </>}
   </Modal>;

@@ -28,21 +28,22 @@ new Function("module", "exports", "require", bundle.outputFiles[0].text)(
 const { changeVisit, readVisit, readBookEdition, readBooks } = compiled.exports;
 
 const selections = { motivation: "inquiry", interest: "culture", action: "observe", quality: "empathy" };
-const opening = "祖母の店を閉じる夜、主人公は返すはずの鍵を握ったまま、戸口に残された空の湯呑みを見つめていた。";
-const continuation = "三浦灯が見せた消えかけた看板の裏には、毎晩違う人が書いた日付があり、主人公は店を離れられずにいた。";
-const sections = {
-  ki: opening, sho: continuation,
-  ten: "日付は閉店を惜しむ印ではなく、病気の祖母の代わりに誰かが店を開けた記録だった。最後には、明日の日付と空欄があった。",
-  ketsu: "主人公は鍵を返す手を止め、空欄に自分の名前を書いた。翌朝、戸口に椅子を一脚出すと、あの湯呑みを両手で包む人が来た。"
-};
+const opening = createOriginal(selections, "主人公").scene.opening;
+const continuation = "三浦灯は試作品を二つに分け、クリームの甘さと生地の厚さを一口ずつ確かめた。主人公は失敗した配合を見直し、二人で次の試作を始めた。";
+const repeatCharacters = (count) => "あ".repeat(count);
+const sections = (() => {
+  const ten = repeatCharacters(20);
+  const ketsuLength = 140 - countCharacters(`${opening}${continuation}${ten}`);
+  return { ki: opening, sho: continuation, ten, ketsu: repeatCharacters(ketsuLength) };
+})();
 
 function savedVisit() {
-  const original = createOriginal(selections, "遥");
+  const original = createOriginal(selections, "主人公");
   const initial = { ...original, body: opening, count: countCharacters(opening) };
   const current = { ...initial, body: `${opening}\n\n${continuation}` };
   return {
     id: "11111111-1111-4111-8111-111111111111", code: "AB23456789", visitor_name: "遥",
-    selections: JSON.stringify(selections), genre: original.scene.genre.label,
+    selections: JSON.stringify(selections), genre: "小説",
     original: JSON.stringify(original), current: JSON.stringify(current),
     encounters: JSON.stringify([demoStudents[0]]),
     drafts: JSON.stringify([{ number: 1, story: initial }, { number: 2, story: current }]),
@@ -81,6 +82,81 @@ const finishRequest = () => new Request("https://app.invalid/api/visits/AB234567
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "finish" })
 });
 
+const encounterRequest = (studentCode) => new Request("https://app.invalid/api/visits/AB23456789", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ action: "encounter", studentCode })
+});
+
+test("choosing one student generates and saves the complete novel immediately", async (t) => {
+  const row = savedVisit();
+  row.visitor_name = "遥";
+  row.revision = 1;
+  row.final_story = null;
+  row.finished_at = null;
+  const original = createOriginal(selections, row.visitor_name, row.code);
+  const visitorOpening = original.scene.opening;
+  const initial = { ...original, count: countCharacters(visitorOpening), body: visitorOpening };
+  row.original = JSON.stringify(original);
+  row.current = JSON.stringify(initial);
+  row.encounters = "[]";
+  row.drafts = JSON.stringify([{ number: 1, story: initial }]);
+
+  const student = {
+    ...demoStudents[0],
+    selections: { motivation: "inquiry", interest: "technology", action: "analytical", quality: "insight" }
+  };
+  const anonymousOpening = visitorOpening.replaceAll("遥", "主人公");
+  const studentLine = "三浦灯は材料の分量を記録した。";
+  const ten = repeatCharacters(20);
+  const ketsuLength = 142 - countCharacters(`${anonymousOpening}${studentLine}${ten}`);
+  const story = {
+    ki: anonymousOpening,
+    sho: studentLine,
+    ten,
+    ketsu: repeatCharacters(ketsuLength)
+  };
+  let novelPrompt = "";
+
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") {
+      const request = JSON.parse(init.body);
+      novelPrompt = request.contents[0].parts[0].text;
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+        title: "二人で決めた甘さ", sections: story
+      }) }] } }] });
+    }
+    assert.equal(parsed.hostname, "example.supabase.invalid");
+    if (parsed.pathname === "/rest/v1/students") {
+      return Response.json([{
+        data: parsed.searchParams.get("code") === "eq.K01" ? student : demoStudents[1]
+      }]);
+    }
+    assert.equal(parsed.pathname, "/rest/v1/visits");
+    if (init.method === "PATCH") {
+      Object.assign(row, JSON.parse(init.body));
+      return Response.json([{ id: row.id }]);
+    }
+    if (parsed.searchParams.get("select") === "id,final_story") return Response.json([]);
+    return Response.json([row]);
+  });
+
+  const response = await changeVisit(encounterRequest("K01"), row.code);
+  assert.equal(response.status, 200);
+  assert.ok(novelPrompt.includes(`Saved opening: ${anonymousOpening}`));
+  assert.ok(novelPrompt.includes("Selected student: 三浦 灯"));
+  const { visit, result } = await response.json();
+  assert.equal(result, "finished");
+  assert.equal(visit.final.body.split("\n\n").length, 4);
+  assert.equal(visit.final.body.split("\n\n")[0], visitorOpening);
+  assert.equal(countCharacters(visit.final.body), 140);
+  assert.deepEqual(visit.encounters.map(({ code }) => code), ["K01"]);
+  assert.equal(JSON.parse(row.final_story).body, visit.final.body);
+  const secondSelection = await (await changeVisit(encounterRequest("K02"), row.code)).json();
+  assert.equal(secondSelection.result, "finished");
+  assert.deepEqual(secondSelection.visit.encounters.map(({ code }) => code), ["K01"]);
+});
+
 test("finishing uses the actual draft, saves all four stages, and reuses a completed novel", async (t) => {
   const row = savedVisit();
   const generationCalls = fakeServices(t, row, { title: "明日の空欄", sections });
@@ -107,8 +183,8 @@ test("an invalid Gemini turn falls back to a complete four-paragraph manuscript"
   assert.equal(response.status, 200);
   const { visit } = await response.json();
   assert.equal(visit.final.body.split("\n\n").length, 4);
-  assert.ok(visit.final.count >= 140 && visit.final.count <= 300);
-  assert.ok(visit.final.body.includes(demoStudents[0].source.motif));
+  assert.ok(countCharacters(visit.final.body) >= 140 && countCharacters(visit.final.body) <= 200);
+  assert.ok(visit.final.body.includes(demoStudents[0].name.replace(/\s/gu, "")));
   assert.equal("remotionVideo" in JSON.parse(row.final_story), false);
 });
 

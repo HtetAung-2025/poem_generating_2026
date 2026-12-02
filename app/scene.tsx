@@ -3,9 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import Image from "next/image";
-import { genreArtworkStyle } from "@/lib/genre-artwork";
 import type { Story, Visit } from "@/lib/visit-types";
-import { useGenres } from "./use-genres";
 import { action, visitRequest } from "./client";
 import { Icon } from "./visual";
 
@@ -19,11 +17,9 @@ function prose(paragraph: string) {
 }
 
 export function Reading({ story, visit, stage, final = false, revealScope, encounterCount, isLatest = true }: {
-  story: Story; visit: Pick<Visit, "code" | "genre" | "genreId" | "imageUrl">; stage: string; final?: boolean;
+  story: Story; visit: Pick<Visit, "code" | "imageUrl">; stage: string; final?: boolean;
   revealScope?: "visitor" | "booth"; encounterCount?: number; isLatest?: boolean;
 }) {
-  const genres = useGenres();
-  const genre = visit.genreId ? genres?.[visit.genreId] : undefined;
   const scroll = useRef<HTMLDivElement>(null);
   const cover = useRef<HTMLDivElement>(null);
   const previous = useRef<{ code: string; encounters: number } | null>(null);
@@ -67,16 +63,14 @@ export function Reading({ story, visit, stage, final = false, revealScope, encou
     }
   }, [visit.code, story.body, revealScope, encounterCount, isLatest]);
 
-  return <article className={`reading reading-${story.accent}`} data-genre={visit.genreId ?? undefined}
-    style={genreArtworkStyle(visit.genreId, visit.code, genre?.backgrounds)}
-    aria-label={final ? "完成した小説" : "書きかけの小説"}>
+  return <article className={`reading reading-${story.accent}`} aria-label={final ? "完成した小説" : "書きかけの小説"}>
     <header className="reading-header">
       <div ref={cover} className="reading-art" aria-hidden="true">
         {visit.imageUrl && <Image className="reading-art-generated" src={visit.imageUrl} alt="" fill
           sizes="(max-width: 720px) 100vw, 734px" unoptimized/>}
         <div className="reading-cover-title"><p className="vertical-type">{story.title}</p></div>
       </div>
-      <div className="reading-meta"><Icon name="spark" size={17}/><span>{stage}</span><span className="reading-divider"/><span>{genre?.label ?? visit.genre}</span></div>
+      <div className="reading-meta"><Icon name="spark" size={17}/><span>{stage}</span></div>
     </header>
     <div ref={scroll} className="vertical-scroll reading-scroll" tabIndex={0} aria-label="縦書きの小説を横にスクロールして読む">
       <div className="reading-body vertical-type">
@@ -93,7 +87,6 @@ type Update = (visit: Visit) => void;
 export function FinalComposition({ visit, onUpdate, after }: {
   visit: Visit; onUpdate: Update; after?: ReactNode;
 }) {
-  const genres = useGenres();
   const [imageStarting, setImageStarting] = useState(false);
   const [imageError, setImageError] = useState("");
   const live = useRef(true);
@@ -131,8 +124,7 @@ export function FinalComposition({ visit, onUpdate, after }: {
       <Reading story={story} visit={visit} stage="完成した小説" final/>
       <section className="film-panel" aria-label="この小説の挿絵">
         <div className="film-preview">
-          <div className="film-cover" data-genre={visit.genreId ?? undefined}
-            style={genreArtworkStyle(visit.genreId, visit.code, visit.genreId ? genres?.[visit.genreId]?.backgrounds : undefined)}
+          <div className="film-cover"
             data-generated={visit.imageUrl ? "true" : undefined} aria-hidden="true">
             {visit.imageUrl && <Image className="film-cover-image" src={visit.imageUrl} alt="" fill
               sizes="(max-width: 720px) 384px, 262px" unoptimized/>}

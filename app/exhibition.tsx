@@ -3,15 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { categories } from "@/lib/story-data.mjs";
-import { genreArtworkStyle } from "@/lib/genre-artwork";
 import type { Visit } from "@/lib/visit-types";
 import { action, createVisit, visitRequest } from "./client";
-import { BlankState, clearCreation, Entrance, FinishPass, Journey, recoverCreation, ScanStudent, StudentBooths, VisitPass, visitorKey } from "./experience-parts";
+import { BlankState, clearCreation, Entrance, Journey, recoverCreation, ScanStudent, StudentBooths, VisitPass, visitorKey } from "./experience-parts";
 import { CameraScanner, displayCode, Modal, readCode } from "./scanning";
 import { FinalComposition, Reading } from "./scene";
 import { Bookshelf } from "./bookshelf";
 import { BrandMark, Icon, IdFigure } from "./visual";
-import { useGenres } from "./use-genres";
 import { useStudents } from "./use-students";
 import { SecondChapterBooth } from "./second-chapter";
 
@@ -62,10 +60,8 @@ function top() { window.scrollTo({ top: 0, behavior: "instant" }); }
 const draftLabel = (lines: number) => lines === 1 ? "はじまりの一文" : `書きかけの小説　${lines}文`;
 
 function FirstStory({ visit, screen, children }: { visit: Visit; screen: "visitor" | "booth"; children: ReactNode }) {
-  const genres = useGenres();
-  const genre = visit.genreId ? genres?.[visit.genreId] : undefined;
   const [showStory, setShowStory] = useState(false);
-  const key = `kakushin:genre:${screen}:${visit.code}`;
+  const key = `kakushin:story:${screen}:${visit.code}`;
   useEffect(() => {
     if (sessionStorage.getItem(key)) { setShowStory(true); return; }
     const timer = window.setTimeout(() => {
@@ -76,12 +72,11 @@ function FirstStory({ visit, screen, children }: { visit: Visit; screen: "visito
   }, [key]);
 
   if (showStory || visit.encounters.length || visit.final) return children;
-  return <section className="genre-reveal" data-genre={visit.genreId ?? undefined}
-    style={genreArtworkStyle(visit.genreId, visit.code, genre?.backgrounds)} aria-live="polite">
+  return <section className="story-reveal" aria-live="polite">
     <Icon name="spark" size={30}/>
-    <p>{visit.name}さんの小説のジャンルは</p>
-    <h1>{genre?.label ?? visit.genre}</h1>
-    {(genre?.description ?? visit.genreDescription) && <p>{genre?.description ?? visit.genreDescription}</p>}
+    <p>{visit.name}さんのIDから生まれた</p>
+    <h1>あなただけの物語</h1>
+    <p>決まったジャンルではなく、あなたの言葉と出会いから始まります。</p>
     <button className="button button-secondary" type="button" onClick={() => {
       sessionStorage.setItem(key, "1");
       setShowStory(true);
@@ -95,7 +90,7 @@ function Visitor({ incomingStudent, reception = false }: { incomingStudent: stri
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [scanFeedback, setScanFeedback] = useState("");
-  const [dialog, setDialog] = useState<"scan" | "finish" | null>(null);
+  const [dialog, setDialog] = useState<"scan" | null>(null);
   const [selectedDraft, setSelectedDraft] = useState<number | null>(null);
   const incomingProcessed = useRef(false);
 
@@ -124,10 +119,10 @@ function Visitor({ incomingStudent, reception = false }: { incomingStudent: stri
   async function encounter(code: string, studentCode: string) {
     const result = await action(code, "encounter", { studentCode });
     accept(result.visit);
-    if (result.result === "encounter") {
+    if (result.result === "finished") {
       const student = result.visit.encounters.find((item) => item.code === studentCode);
       setSelectedDraft(null);
-      setScanFeedback(student ? `${student.name}さんとの出会いで、一文が加わりました。` : "小説に一文が加わりました。");
+      setScanFeedback(student ? `${student.name}さんとの出会いで、小説が完成しました。` : "小説が完成しました。");
       top();
     }
     return result.result !== "duplicate";
@@ -191,7 +186,7 @@ function Visitor({ incomingStudent, reception = false }: { incomingStudent: stri
     <div className="subpage-heading">
       <p className="eyebrow"><Icon name="id" size={17}/>受付</p>
       <h1>{visit.name}さんの来場者ID</h1>
-      <p>出会いブースでこのQRコードを見せると、ジャンルが決まり、最初の一文が現れます。</p>
+      <p>出会いブースでこのQRコードを見せると、あなたの言葉から物語の始まりが生まれます。</p>
     </div>
     <section className="visitor-pass-panel" aria-label="出会いブースに見せるQRコード"><VisitPass visit={visit}/></section>
   </div>;
@@ -203,11 +198,11 @@ function Visitor({ incomingStudent, reception = false }: { incomingStudent: stri
     <FirstStory visit={visit} screen="visitor" key={visit.code}>
       <div className="visit-heading">
         <div className="subpage-heading">
-          <p className="eyebrow"><Icon name="book" size={17}/>{visit.name}さんの小説のジャンル</p>
-          <h1>{visit.genre}</h1>
-          <p>発表を聞いたら学生のIDを読み取ってください。出会いのたびに、物語の続きが一文ずつ加わります。</p>
+          <p className="eyebrow"><Icon name="book" size={17}/>{visit.name}さんの小説</p>
+          <h1>あなたの物語</h1>
+          <p>発表を聞いたら学生を一人選んでください。その学生との出会いを取り入れて、140〜200文字の小説が完成します。</p>
         </div>
-        <button className="button button-primary" type="button" onClick={() => { setScanFeedback(""); setDialog("scan"); }}><Icon name="people"/>学生と出会う</button>
+        <button className="button button-primary" type="button" onClick={() => { setScanFeedback(""); setDialog("scan"); }}><Icon name="people"/>学生を一人選ぶ</button>
       </div>
       <p className={`scan-feedback${!scanFeedback ? " sr-only" : ""}`} role="status">{scanFeedback}</p>
       {visit.drafts.length > 1 && <label className="draft-picker">
@@ -233,16 +228,12 @@ function Visitor({ incomingStudent, reception = false }: { incomingStudent: stri
             {visit.encounters.length ? <ul className="encounter-list">
               {visit.encounters.map((student) => <li key={student.code}><span>{student.booth}</span><div><strong>{student.name}</strong><small>{student.source?.motif}</small></div><Icon name="check" size={16}/></li>)}
             </ul> : <p>どのブースからでも始められます。</p>}
-            <button className="button button-secondary full-width finish-button" type="button" onClick={() => setDialog("finish")}>
-              <Icon name="book" size={18}/>出会いブースで仕上げる
-            </button>
           </div>
         </aside>
       </div>
     </FirstStory>
     {dialog === "scan" && <ScanStudent visits={visit.encounters} students={students}
       onScan={(code) => encounter(visit.code, code)} onClose={() => setDialog(null)}/>}
-    {dialog === "finish" && <FinishPass visit={visit} onClose={() => setDialog(null)}/>}
   </div>;
 }
 
@@ -283,19 +274,6 @@ function Booth({ incomingCode }: { incomingCode: string }) {
     if (incomingCode && !initialRead.current) { initialRead.current = true; void lookup(incomingCode); }
   }, [incomingCode, lookup]);
 
-  async function finish() {
-    if (!visit || locked.current) return;
-    locked.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      accept((await action(visit.code, "finish")).visit);
-      top();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "物語を仕上げられませんでした。");
-    } finally { locked.current = false; setBusy(false); }
-  }
-
   function clear() {
     window.history.replaceState(null, "", "/?view=booth");
     setVisit(null);
@@ -308,12 +286,9 @@ function Booth({ incomingCode }: { incomingCode: string }) {
   const controls = visit && <div className="booth-actions">
     {!visit.final && <button className="button button-primary" type="button" disabled={busy}
       onClick={() => setEncounterDialog(localStorage.getItem(visitorKey) === visit.code ? "scan" : "phone")}>
-      <Icon name="people"/>学生と出会う
+      <Icon name="people"/>学生を一人選ぶ
     </button>}
     <button className="button button-secondary" type="button" disabled={busy} onClick={clear}>本棚に戻る</button>
-    {!visit.final && <button className="button button-secondary" type="button" disabled={busy} onClick={() => void finish()}>
-      <Icon name="spark"/>{busy ? "仕上げています" : "この物語を仕上げる"}
-    </button>}
   </div>;
 
   return <>
@@ -325,7 +300,7 @@ function Booth({ incomingCode }: { incomingCode: string }) {
       <FinalComposition visit={visit} onUpdate={accept}/>
     </> : visit?.story ? <FirstStory visit={visit} screen="booth" key={visit.code}>
       <header className="booth-toolbar">
-        <div><p className="eyebrow">出会いブース · 出会った学生 {visit.encounters.length}人</p><h1>{visit.name}さんの小説</h1></div>
+        <div><p className="eyebrow">出会いブース · 学生を一人選ぶと小説が完成します</p><h1>{visit.name}さんの小説</h1></div>
         {controls}
       </header>
       {error && <p className="feedback" role="alert">{error}</p>}

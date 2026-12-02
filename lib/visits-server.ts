@@ -20,6 +20,19 @@ const IMAGE_OBJECT_PREFIX = "ai-images/";
 const IMAGE_STORAGE_BUCKET = "novel-images";
 const IMAGE_LEASE_MS = 120_000;
 const CHAPTER_LEASE_MS = 90_000;
+
+function recommendationRandom(seedText: string) {
+  let state = 2166136261;
+  for (const character of seedText) state = Math.imul(state ^ character.charCodeAt(0), 16777619);
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 type Illustration = {
   status: "rendering" | "ready" | "failed";
   job?: string;
@@ -32,15 +45,17 @@ type SavedFinalStory = Story & {
   illustration?: Illustration;
 };
 type SecondChapter = {
-  genreId: string;
+  genreId: string | null;
   studentCode: string;
   studentName: string;
   temporary?: boolean;
+  fallback?: boolean;
   title: string;
   sections: string[];
   completedAt?: number;
   illustration?: Illustration;
 };
+type ChapterFavorites = { food?: string; drink?: string; fruit?: string };
 type ChapterGeneration = { kind: "generating"; job: string; started: number };
 type ChapterState = SecondChapter | ChapterGeneration;
 
@@ -203,7 +218,11 @@ export async function readGenres() {
 async function findStudent(code?: string) {
   if (!code) return undefined;
   const config = getSupabaseConfig();
-  if (!config) return students.find((student) => student.code === code);
+  if (!config) {
+    const student = students.find((candidate) => candidate.code === code);
+    if (!student) return undefined;
+    return { ...student, selections: temporaryStudent(student).selections, selectionsTemporary: true };
+  }
   const rows = await supabaseRows<{ data: Student }>("students",
     new URLSearchParams({ select: "data", code: `eq.${code}`, limit: "1" }));
   return rows[0]?.data;
@@ -211,14 +230,25 @@ async function findStudent(code?: string) {
 
 function visibleDrafts(row: VisitRow, original: Original | null, encounters: Student[]): Draft[] {
   const drafts = JSON.parse(row.drafts) as Draft[];
-  if (!original || row.final_story || (original.scene.version === 3 && drafts.length === encounters.length + 1)) {
+  if (!original || row.final_story ||
+      ([3, 4, 5].includes(original.scene.version) && drafts.length === encounters.length + 1)) {
     return drafts;
   }
   return prepareDrafts(original, encounters, row.visitor_name);
 }
 
+function storedGenre(original: Original | null) {
+  const scene: unknown = original?.scene;
+  if (!scene || typeof scene !== "object" || !("genre" in scene)) return null;
+  const genre = scene.genre;
+  return genre && typeof genre === "object"
+    ? genre as { id?: string; description?: string }
+    : null;
+}
+
 function present(row: VisitRow): Visit {
   const source = JSON.parse(row.original) as Original | null;
+  const genre = storedGenre(source);
   const encounters = JSON.parse(row.encounters) as Student[];
   const drafts = visibleDrafts(row, source, encounters);
   // A started visit exposes only the lines revealed to the reader so far.
@@ -239,8 +269,8 @@ function present(row: VisitRow): Visit {
     selections: JSON.parse(row.selections),
     name: row.visitor_name,
     genre: row.genre,
-    genreId: source?.scene?.genre?.id ?? genreIdsByLabel.get(row.genre) ?? null,
-    genreDescription: source?.scene?.genre?.description || "",
+    genreId: genre?.id ?? genreIdsByLabel.get(row.genre) ?? null,
+    genreDescription: genre?.description || "",
     original,
     drafts,
     encounters,
@@ -328,7 +358,8 @@ function presentChapter(row: VisitRow, chapter: SecondChapter) {
   const ready = illustration?.status === "ready" && illustration.key?.startsWith(IMAGE_OBJECT_PREFIX);
   const expired = illustration?.status === "rendering" && Date.now() - (illustration.started ?? 0) > IMAGE_LEASE_MS;
   return {
-    genreId: chapter.genreId, studentCode: chapter.studentCode, studentName: chapter.studentName, temporary: chapter.temporary === true,
+    studentCode: chapter.studentCode, studentName: chapter.studentName, temporary: chapter.temporary === true,
+    ...(chapter.fallback ? { fallback: true } : {}),
     title: chapter.title, sections: chapter.sections,
     imageStatus: ready ? "ready" : expired ? "failed" : illustration?.status ?? "pending",
     imageMessage: expired ? "生成結果を確認できませんでした。重複課金を避けるため再試行を停止しました。" : illustration?.message ?? null,
@@ -337,11 +368,17 @@ function presentChapter(row: VisitRow, chapter: SecondChapter) {
   };
 }
 
-async function chapterStudents() {
+async function chapterStudents(includeTemporary = false) {
   if (!getSupabaseConfig()) return students.map(temporaryStudent);
   const values = await supabaseRows<{ data: Student }>("students",
     new URLSearchParams({ select: "data", order: "code.asc" }));
-  return values.map(({ data }) => data);
+  const registered = values.map(({ data }) => data);
+  if (!includeTemporary) return registered;
+  const byCode = new Map(registered.map((student) => [student.code, student]));
+  for (const student of students) {
+    if (!byCode.has(student.code)) byCode.set(student.code, temporaryStudent(student));
+  }
+  return [...byCode.values()];
 }
 
 export async function readSecondChapter(request: Request, code: string) {
@@ -356,13 +393,13 @@ export async function readSecondChapter(request: Request, code: string) {
     if (Date.now() - chapter.started <= CHAPTER_LEASE_MS) return problem("小説を生成中です。しばらくしてから開き直してください。", 409);
     return json({ visit: present(row), chapter: null, message: "前回の生成が中断されました。もう一度小説をつくってください。" });
   }
-  const genreId = new URL(request.url).searchParams.get("genre");
-  if (genreId !== null) {
-    if (!Object.hasOwn(genres, genreId)) return problem("ジャンルを選んでください。", 400);
-    const includeTemporary = new URL(request.url).searchParams.get("demo") === "1";
-    const candidates = secondChapterCandidates(JSON.parse(row.selections), genreId, await chapterStudents(), includeTemporary);
+  const searchParams = new URL(request.url).searchParams;
+  const includeTemporary = searchParams.get("demo") === "1";
+  if (searchParams.get("recommend") === "1") {
+    const candidates = secondChapterCandidates(JSON.parse(row.selections), await chapterStudents(includeTemporary), includeTemporary,
+      recommendationRandom(`${code}:second`));
     if (candidates.length < 3) {
-      return problem("特徴が登録された学生が3人未満です。スタッフに学生情報の登録を依頼してください。", 409);
+      return problem("思考・行動パターンと持ち味が異なる学生が3人未満です。デモモードを使うか、スタッフに学生情報の登録を依頼してください。", 409);
     }
     return json({ candidates: candidates.map(({ studentCode, studentName, selections, temporary, reason, synopsis }) =>
       ({ studentCode, studentName, selections, temporary, reason, synopsis })) });
@@ -394,14 +431,27 @@ async function finishChapterGeneration(code: string, job: string, chapter: Secon
 }
 
 export async function createSecondChapter(request: Request, code: string) {
-  const input = await request.json().catch(() => null) as { genreId?: string; studentCode?: string; demo?: boolean } | null;
-  if (!input?.genreId || !Object.hasOwn(genres, input.genreId) || typeof input.studentCode !== "string") {
-    return problem("ジャンルと学生を選んでください。", 400);
+  const input = await request.json().catch(() => null) as {
+    studentCode?: string; demo?: boolean; favorites?: ChapterFavorites
+  } | null;
+  if (typeof input?.studentCode !== "string") {
+    return problem("学生を選んでください。", 400);
   }
   if (input.demo !== undefined && typeof input.demo !== "boolean") return problem("デモモードの指定を確認してください。", 400);
-  let reservation: { job: string; visitorSelections: Record<string, string>; student: {
-    studentCode: string; studentName: string; selections: Record<string, string>; temporary: boolean
-  } } | null = null;
+  const favorites = input.favorites;
+  if (favorites !== undefined && (!favorites || typeof favorites !== "object" || Array.isArray(favorites) ||
+      ["food", "drink", "fruit"].some((key) => {
+        const value = favorites[key as keyof ChapterFavorites];
+        return value !== undefined && (typeof value !== "string" || [...value].length > 40 || /[\u0000-\u001f]/u.test(value));
+      }))) {
+    return problem("好きなものの入力は40文字以内で指定してください。", 400);
+  }
+  let reservation: {
+    job: string;
+    visitorSelections: Record<string, string>;
+    fallbackStory: { title: string; sections: string[] };
+    student: { studentCode: string; studentName: string; selections: Record<string, string>; temporary: boolean };
+  } | null = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     const row = await lookup(code);
     if (!row) return unknownVisit();
@@ -416,15 +466,21 @@ export async function createSecondChapter(request: Request, code: string) {
     }
     const includeTemporary = input.demo === true;
     const visitorSelections = JSON.parse(row.selections) as Record<string, string>;
-    const candidates = secondChapterCandidates(visitorSelections, input.genreId, await chapterStudents(), includeTemporary);
-    if (candidates.length < 3) return problem("特徴が登録された学生が3人未満です。", 409);
+    const candidates = secondChapterCandidates(visitorSelections, await chapterStudents(includeTemporary), includeTemporary,
+      recommendationRandom(`${code}:second`));
+    if (candidates.length < 3) {
+      return problem("思考・行動パターンと持ち味が異なる学生が3人未満です。デモモードを使うか、スタッフに学生情報の登録を依頼してください。", 409);
+    }
     const selected = candidates.find((candidate) => candidate.studentCode === input.studentCode);
     if (!selected) return problem("学生の推薦が更新されました。もう一度選んでください。", 409);
     if (!selected.selections) return problem("学生のプロフィールが不完全です。", 409);
     if (!env.GEMINI_API_KEY?.trim()) return problem("Gemini APIキーが設定されていません。管理者にお問い合わせください。", 503);
     const job = crypto.randomUUID();
     if (await writeSecondChapter(row, { kind: "generating", job, started: Date.now() })) {
-      reservation = { job, visitorSelections, student: { ...selected, selections: selected.selections } };
+      reservation = {
+        job, visitorSelections, fallbackStory: selected.story,
+        student: { ...selected, selections: selected.selections }
+      };
       break;
     }
   }
@@ -432,29 +488,50 @@ export async function createSecondChapter(request: Request, code: string) {
   let generated: { title: string; text: string };
   try {
     const story = await generateGeminiStory({
-      ...geminiStoryConfig(), stage: "second", genre: genres[input.genreId as keyof typeof genres][0],
-      selections: reservation.visitorSelections, student: { selections: reservation.student.selections },
+      ...geminiStoryConfig(), stage: "second",
+      selections: reservation.visitorSelections, student: { selections: reservation.student.selections }, favorites,
     });
     if (!story.title) throw new GeminiStoryError(502, "Gemini title is missing.");
     generated = { title: story.title, text: story.text };
   } catch (error) {
-    if (!await finishChapterGeneration(code, reservation.job, null)) {
-      console.error("second_chapter_generation_release_failed");
-      return problem("生成状態を解除できませんでした。しばらくしてからもう一度お試しください。", 503);
+    if (!(error instanceof GeminiStoryError)) {
+      if (!await finishChapterGeneration(code, reservation.job, null)) {
+        console.error("second_chapter_generation_release_failed");
+        return problem("生成状態を解除できませんでした。しばらくしてからもう一度お試しください。", 503);
+      }
+      throw error;
     }
-    if (!(error instanceof GeminiStoryError)) throw error;
     const configuredModel = env.GEMINI_MODEL?.trim();
     const model = !configuredModel ? "default" :
       configuredModel === "gemini-3.1-flash-lite" ? "gemini-3.1-flash-lite" :
       configuredModel === "gemini-2.5-flash" ? "gemini-2.5-flash" : "other";
     console.error("second_chapter_gemini_failed", { status: error.status, model });
+    if (error.status >= 500 && error.status <= 599) {
+      const fallbackChapter: SecondChapter = {
+        genreId: null, studentCode: reservation.student.studentCode, studentName: reservation.student.studentName,
+        temporary: reservation.student.temporary, fallback: true,
+        title: reservation.fallbackStory.title, sections: reservation.fallbackStory.sections,
+        completedAt: Date.now()
+      };
+      if (!await finishChapterGeneration(code, reservation.job, fallbackChapter)) {
+        console.error("second_chapter_fallback_save_failed");
+        return problem("小説の保存を確認できませんでした。管理者にお問い合わせください。", 503);
+      }
+      const saved = await lookup(code);
+      if (!saved) return unknownVisit();
+      return json({ chapter: presentChapter(saved, fallbackChapter) });
+    }
+    if (!await finishChapterGeneration(code, reservation.job, null)) {
+      console.error("second_chapter_generation_release_failed");
+      return problem("生成状態を解除できませんでした。しばらくしてからもう一度お試しください。", 503);
+    }
     if (error.status === 401 || error.status === 403) return problem("Gemini APIキーまたはアクセス権を確認してください。", 502);
     if (error.status === 429) return problem("Geminiの利用上限に達しました。時間をおいて再試行してください。", 503);
     if (error.status === 504) return problem("Geminiへの接続がタイムアウトしました。もう一度お試しください。", 504);
     return problem("Geminiで小説を生成できませんでした。もう一度お試しください。", 502);
   }
   const chapter: SecondChapter = {
-    genreId: input.genreId, studentCode: reservation.student.studentCode, studentName: reservation.student.studentName,
+    genreId: null, studentCode: reservation.student.studentCode, studentName: reservation.student.studentName,
     temporary: reservation.student.temporary, title: generated.title, sections: generated.text.split("\n\n"),
     completedAt: Date.now()
   };
@@ -483,7 +560,7 @@ export async function readBooks(request?: Request) {
       const story = JSON.parse(row.final_story!) as Story;
       const saved = JSON.parse(row.final_story!) as SavedFinalStory;
       const original = row.original ? JSON.parse(row.original) as Original | null : null;
-      const genreId = original?.scene?.genre?.id
+      const genreId = storedGenre(original)?.id
         ?? genreIdsByLabel.get(row.genre)
         ?? null;
       return {
@@ -555,7 +632,7 @@ export async function readGalleryBooks(request: Request) {
       const original = row.original ? JSON.parse(row.original) as Original | null : null;
       books.push({
         id: row.id, number: 0, title: story.title, author: row.visitor_name, genre: row.genre,
-        genreId: original?.scene?.genre?.id ?? genreIdsByLabel.get(row.genre) ?? null,
+        genreId: storedGenre(original)?.id ?? genreIdsByLabel.get(row.genre) ?? null,
         coverUrl: story.illustration?.status === "ready" && story.illustration.key?.startsWith(IMAGE_OBJECT_PREFIX)
           ? `/api/books/${row.id}/cover` : null,
         completedAt: row.finished_at ?? 0
@@ -564,10 +641,8 @@ export async function readGalleryBooks(request: Request) {
     if (row.second_chapter) {
       const chapter = JSON.parse(row.second_chapter) as ChapterState;
       if (!isChapterGeneration(chapter)) {
-        const genreId = chapter.genreId;
-        const genre = Object.hasOwn(genres, genreId) ? genres[genreId as keyof typeof genres][0] : genreId;
         books.push({
-          id: row.id, number: 0, title: chapter.title, author: row.visitor_name, genre, genreId,
+          id: row.id, number: 0, title: chapter.title, author: row.visitor_name, genre: "小説", genreId: null,
           chapter: "second",
           coverUrl: chapter.illustration?.status === "ready" &&
             chapter.illustration.key?.startsWith(`${IMAGE_OBJECT_PREFIX}${row.id}/`)
@@ -595,11 +670,9 @@ export async function readGallerySecondChapter(id: string) {
   if (!row?.second_chapter) return unknownVisit();
   const chapter = JSON.parse(row.second_chapter) as ChapterState;
   if (isChapterGeneration(chapter)) return unknownVisit();
-  const genreId = chapter.genreId;
   return json({ visit: {
     final: { title: chapter.title, body: chapter.sections.join("\n\n"), count: chapter.sections.join("").length, accent: "", videoLines: [] },
-    code: row.id, genre: Object.hasOwn(genres, genreId) ? genres[genreId as keyof typeof genres][0] : genreId,
-    genreId, imageUrl: chapter.illustration?.status === "ready" &&
+    code: row.id, genre: "小説", genreId: null, imageUrl: chapter.illustration?.status === "ready" &&
       chapter.illustration.key?.startsWith(`${IMAGE_OBJECT_PREFIX}${row.id}/`)
       ? `/api/books/${row.id}/second-chapter/cover` : null
   } });
@@ -647,7 +720,6 @@ async function geminiOpening(original: Original, row: VisitRow, fallback: Story)
     const generated = await generateGeminiStory({
       ...geminiStoryConfig(),
       stage: "opening",
-      genre: original.scene.genre.label,
       visitorName: row.visitor_name,
       selections: JSON.parse(row.selections),
       opening: original.scene.opening,
@@ -655,11 +727,14 @@ async function geminiOpening(original: Original, row: VisitRow, fallback: Story)
       fallbackTitle: fallback.title
     });
     const text = generated.text.trim();
-    if (!text || [...text].length > 120 || !/[。！？]$/u.test(text)) return fallback;
+    const anonymousOpening = row.visitor_name
+      ? fallback.body.replaceAll(row.visitor_name, "主人公")
+      : fallback.body;
+    if (text !== anonymousOpening) return fallback;
     return {
       title: generated.title ?? fallback.title,
-      body: text,
-      count: countCharacters(text),
+      body: fallback.body,
+      count: countCharacters(fallback.body),
       accent: "original",
       videoLines: []
     };
@@ -675,12 +750,11 @@ async function geminiOpening(original: Original, row: VisitRow, fallback: Story)
 
 async function geminiEncounter(previous: Story, row: VisitRow, student: Student, encounters: Student[], original: Original) {
   if (!student.source) throw new Error("Legacy student source is missing.");
-  const fallback = appendDraft(previous, encounters, student);
+  const fallback = appendDraft(previous, encounters, student, original.scene.version === 4);
   try {
     const generated = await generateGeminiStory({
       ...geminiStoryConfig(),
       stage: "encounter",
-      genre: original.scene.genre.label,
       visitorName: row.visitor_name,
       selections: JSON.parse(row.selections),
       opening: original.scene.opening,
@@ -720,7 +794,6 @@ async function geminiFinal(original: Original, row: VisitRow, encounters: Studen
     const generated = await generateGeminiStory({
       ...geminiStoryConfig(),
       stage: "final",
-      genre: original.scene.genre.label,
       visitorName: row.visitor_name,
       selections: JSON.parse(row.selections),
       opening,
@@ -751,6 +824,77 @@ async function geminiFinal(original: Original, row: VisitRow, encounters: Studen
   }
 }
 
+async function geminiNovel(
+  original: Original, row: VisitRow, encounters: Student[], draft: Story, fallback: Story
+) {
+  const history = visibleDrafts(row, original, JSON.parse(row.encounters) as Student[]);
+  const opening = history[0]?.story.body ?? firstDraft(original, row.visitor_name).body;
+  try {
+    const generated = await generateGeminiStory({
+      ...geminiStoryConfig(),
+      stage: "novel",
+      visitorName: row.visitor_name,
+      selections: JSON.parse(row.selections),
+      opening,
+      draft: draft.body,
+      encounters,
+      fallbackTitle: fallback.title
+    });
+    const text = generated.text.trim();
+    const length = countCharacters(text);
+    const paragraphs = text.split("\n\n");
+    const selectedName = encounters[0]?.name.replace(/\s/gu, "");
+    if (paragraphs.length !== 4 || paragraphs[0] !== opening || length < 140 || length > 200 ||
+        !selectedName || !text.includes(selectedName)) {
+      return fallback;
+    }
+    return {
+      title: generated.title ?? fallback.title,
+      body: text,
+      count: countCharacters(text),
+      accent: "original",
+      videoLines: [paragraphs[0], paragraphs[2], paragraphs[3]]
+    };
+  } catch (error) {
+    if (error instanceof GeminiStoryError) {
+      console.error("gemini_novel_failed", { status: error.status });
+    } else {
+      console.error("gemini_novel_failed", { status: 500 });
+    }
+    return fallback;
+  }
+}
+
+async function saveFinalStory(
+  row: VisitRow,
+  story: Story,
+  updates: Partial<Pick<VisitRow, "encounters" | "current" | "drafts">> = {}
+) {
+  const usedTitles = await usedFinalTitles(row.id);
+  const uniqueTitle = uniqueNaturalBookTitle(
+    story.title, usedTitles, row.visitor_name, JSON.parse(row.selections), JSON.parse(updates.encounters ?? row.encounters)
+  );
+  const finalStory = JSON.stringify({ ...story, title: uniqueTitle });
+  const finishedAt = Date.now();
+  const revision = row.revision + 1;
+  const values = {
+    encounters: updates.encounters ?? row.encounters,
+    current: updates.current ?? row.current,
+    drafts: updates.drafts ?? row.drafts,
+    final_story: finalStory,
+    finished_at: finishedAt,
+    revision
+  };
+  const changed = getSupabaseConfig()
+    ? await supabaseUpdate({ id: row.id, revision: row.revision }, values)
+    : Boolean((await db().prepare(`
+      UPDATE visits SET encounters = ?, current = ?, drafts = ?, final_story = ?, finished_at = ?, revision = ?
+      WHERE id = ? AND revision = ?
+    `).bind(values.encounters, values.current, values.drafts, values.final_story,
+      values.finished_at, values.revision, row.id, row.revision).run()).meta.changes);
+  return changed ? { ...row, ...values } : null;
+}
+
 async function updateStory(code: string, action: "start" | "encounter" | "finish", studentCode?: string) {
   const student = action === "encounter" ? await findStudent(studentCode) : undefined;
   if (action === "encounter" && !student) {
@@ -772,7 +916,7 @@ async function updateStory(code: string, action: "start" | "encounter" | "finish
     if (action === "start") {
       if (original) return json({ visit: present(row), result: "started" });
       const first = createOriginal(JSON.parse(row.selections), row.visitor_name, row.code);
-      const genre = first.scene.genre.label;
+      const genre = "小説";
       const templateOpening = firstDraft(first, row.visitor_name);
       const initial = await geminiOpening(first, row, templateOpening);
       const story = JSON.stringify(initial);
@@ -794,35 +938,38 @@ async function updateStory(code: string, action: "start" | "encounter" | "finish
 
     if (!original) return problem("先に出会いブースで来場者IDを読み取ってください。", 409);
     if (action === "finish") {
+      if (original.scene.version === 5 && encounters.length !== 1) {
+        return problem("学生を一人選ぶと、小説が完成します。", 409);
+      }
       const templateFinal = compose(original, encounters, {
         final: true, visitorName: row.visitor_name, visitorCode: row.code
       });
-      const final = await geminiFinal(original, row, encounters, templateFinal);
-      const usedTitles = await usedFinalTitles(row.id);
-      const uniqueTitle = uniqueNaturalBookTitle(
-        final.title, usedTitles, row.visitor_name, JSON.parse(row.selections), encounters
-      );
-      const now = Date.now();
-      const finalStory = JSON.stringify({
-        ...final,
-        title: uniqueTitle
-      });
-      const changed = useSupabase
-        ? await supabaseUpdate({ id: row.id, revision: row.revision }, {
-          final_story: finalStory, finished_at: now, revision
-        })
-        : Boolean((await db().prepare(`
-          UPDATE visits SET final_story = ?, finished_at = ?, revision = ?
-          WHERE id = ? AND revision = ?
-        `).bind(finalStory, now, revision, row.id, row.revision).run()).meta.changes);
-      if (changed) {
-        return json({ visit: present({ ...row, final_story: finalStory, finished_at: now, revision }), result: "finished" });
-      }
+      const final = original.scene.version === 5
+        ? await geminiNovel(original, row, encounters, visibleDrafts(row, original, encounters).at(-1)!.story, templateFinal)
+        : await geminiFinal(original, row, encounters, templateFinal);
+      const saved = await saveFinalStory(row, final);
+      if (saved) return json({ visit: present(saved), result: "finished" });
     } else if (student) {
       if (encounters.some((entry) => entry.code === student.code)) {
         return json({ visit: present(row), result: "duplicate" });
       }
       const next = [...encounters, student];
+      if (original.scene.version === 5) {
+        if (encounters.length > 0) return problem("この小説に選べる学生は一人です。", 409);
+        const drafts = prepareDrafts(original, next, row.visitor_name);
+        const currentStory = drafts.at(-1)!.story;
+        const templateFinal = compose(original, next, {
+          final: true, visitorName: row.visitor_name, visitorCode: row.code
+        });
+        const final = await geminiNovel(original, row, next, currentStory, templateFinal);
+        const saved = await saveFinalStory(row, final, {
+          encounters: JSON.stringify(next),
+          current: JSON.stringify(currentStory),
+          drafts: JSON.stringify(drafts)
+        });
+        if (saved) return json({ visit: present(saved), result: "finished" });
+        continue;
+      }
       const history = visibleDrafts(row, original, encounters);
       const previous = history.at(-1)!.story;
       const story = await geminiEncounter(previous, row, student, encounters, original);
@@ -864,8 +1011,6 @@ export async function changeVisit(request: Request, code: string) {
 
 function illustrationPrompt(row: VisitRow, story: Story) {
   return buildIllustrationPrompt({
-    genre: row.genre,
-    title: story.title,
     body: story.body,
     selections: JSON.parse(row.selections) as Record<string, string>,
     visitorName: row.visitor_name,
@@ -1143,7 +1288,6 @@ export async function generateSecondChapterImage(code: string) {
   let bytes: Uint8Array;
   try {
     bytes = await generateNovelImage(accountId, apiToken, buildIllustrationPrompt({
-      genre: genres[chapter.genreId as keyof typeof genres][0], title: chapter.title,
       body: chapter.sections.join("\n\n"), selections: JSON.parse(row.selections),
       visitorName: row.visitor_name, studentNames: [chapter.studentName], sceneLines: chapter.sections
     }));

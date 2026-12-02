@@ -51,15 +51,14 @@ test("invalid account IDs and non-JPEG provider responses are rejected", async (
 
 test("illustration prompts use visitor traits but remove visitor and student names", () => {
   const prompt = buildIllustrationPrompt({
-    genre: "冒険ファンタジー",
-    title: "Hana and the hidden door",
     body: "Hana meets K01 and opens the door with Aoi.",
     selections: { motivation: "curiosity", interest: "unknown", action: "observe", quality: "ideas" },
     visitorName: "Hana",
     studentNames: ["Aoi"],
     sceneLines: ["Hana follows the lights.", "Aoi finds the door."]
   });
-  assert.match(prompt, /冒険ファンタジー/);
+  assert.match(prompt, /Do not classify the story into a genre/u);
+  assert.match(prompt, /characters' interaction/u);
   assert.match(prompt, /好奇心/);
   assert.match(prompt, /未知のこと/);
   assert.doesNotMatch(prompt, /Hana|Aoi|K01/);
@@ -67,9 +66,9 @@ test("illustration prompts use visitor traits but remove visitor and student nam
 
 test("cover artwork excludes title lettering and keeps its no-text rules when context is long", () => {
   const prompt = buildIllustrationPrompt({
-    genre: "幻想文学", title: "TITLE-THAT-MUST-BE-TYPESET-BY-THE-APP",
-    body: "主人公は夜明けの窓辺で本を開いた。".repeat(100), selections: {},
-    visitorName: "主人公", studentNames: [], sceneLines: ["青い夜空に星が光る。".repeat(500)],
+    title: "TITLE-THAT-MUST-BE-TYPESET-BY-THE-APP",
+    body: "主人公は説明文の誤りに気づき、作者に確認した。".repeat(100), selections: {},
+    visitorName: "主人公", studentNames: [], sceneLines: ["削除された名前の理由を探る。".repeat(500)],
   });
   assert.ok(prompt.length <= 2048);
   assert.ok(prompt.startsWith("Create one full-bleed anime scene illustration."));
@@ -78,4 +77,5 @@ test("cover artwork excludes title lettering and keeps its no-text rules when co
   assert.match(prompt, /Books and signs must be blank and unlettered/u);
   assert.match(prompt, /real Japanese font/u);
   assert.doesNotMatch(prompt, /TITLE-THAT-MUST-BE-TYPESET-BY-THE-APP/u);
+  assert.doesNotMatch(prompt, /光|山|海|夜|星|風/u);
 });

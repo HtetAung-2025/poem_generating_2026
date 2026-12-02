@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { build } from "esbuild";
-import { categories, demoStudents, genres, students } from "../lib/story-data.mjs";
+import { categories, demoStudents, students } from "../lib/story-data.mjs";
 import { secondChapterCandidates, temporaryStudent } from "../lib/second-chapter.mjs";
 import { studentCategories, validStudentSelections } from "../lib/student-profiles.mjs";
 
@@ -27,30 +27,47 @@ test("the local migration preserves existing visit data", () => {
   } finally { db.close(); }
 });
 
-test("recommendations use registered profiles, rank matches, and support every genre within 140 characters", () => {
+test("recommendations match visitor traits, diversify students, and do not assign a genre", () => {
   const visitor = demoStudents[0].selections;
-  for (const genreId of Object.keys(genres)) {
-    const result = secondChapterCandidates(visitor, genreId, profiles);
-    assert.equal(result.length, 3);
-    assert.equal(result[0].studentCode, "K01");
-    for (const candidate of result) {
-      assert.equal(candidate.story.sections.length, 4);
-      assert.ok([...candidate.story.sections.join("\n\n")].length <= 140);
-      assert.ok(candidate.reason && candidate.synopsis && candidate.story.title);
-    }
+  const result = secondChapterCandidates(visitor, profiles);
+  assert.equal(result.length, 3);
+  assert.ok(result.some(({ studentCode }) => studentCode === "K02"));
+  assert.equal(new Set(result.map(({ selections }) => selections.action)).size, 3);
+  assert.equal(new Set(result.map(({ selections }) => selections.quality)).size, 3);
+  for (const candidate of result) {
+    assert.equal(candidate.story.sections.length, 4);
+    const length = [...candidate.story.sections.join("\n\n").replace(/\s/gu, "")].length;
+    assert.ok(length >= 140 && length <= 200);
+    assert.ok(candidate.reason && candidate.synopsis && candidate.story.title);
+    assert.match(candidate.story.sections.join(""), /文化祭|作者|展示/u);
+    assert.doesNotMatch(candidate.story.sections.join(""), /光|山|海|夜|星|風/u);
   }
-  assert.equal(secondChapterCandidates(visitor, "mystery", [profiles[0], { ...profiles[1], selectionsTemporary: true }]).length, 1);
-  assert.throws(() => secondChapterCandidates(visitor, "invalid", students));
+  assert.equal(secondChapterCandidates(visitor, [profiles[0], { ...profiles[1], selectionsTemporary: true }]).length, 1);
+  assert.throws(() => secondChapterCandidates({ ...visitor, extra: "invalid" }, students));
+});
+
+test("recommendations choose random candidates without repeating action patterns or qualities", () => {
+  const visitor = demoStudents[0].selections;
+  const pool = students.map(temporaryStudent);
+  const first = secondChapterCandidates(visitor, pool, true, () => 0);
+  const second = secondChapterCandidates(visitor, pool, true, () => 0.999999);
+  for (const result of [first, second]) {
+    assert.equal(result.length, 3);
+    assert.equal(new Set(result.map(({ selections }) => selections.action)).size, 3);
+    assert.equal(new Set(result.map(({ selections }) => selections.quality)).size, 3);
+  }
+  assert.notDeepEqual(first.map(({ studentCode }) => studentCode), second.map(({ studentCode }) => studentCode));
 });
 
 test("all visitor action choices and student qualities fit the hard text limit", () => {
   for (const [action] of categories.find((category) => category.id === "action").choices) {
-    for (const genreId of Object.keys(genres)) {
-      for (const [quality] of studentCategories.find((category) => category.id === "quality").choices) {
-        const student = { ...profiles[0], selections: { ...profiles[0].selections, quality } };
-        const result = secondChapterCandidates({ ...demoStudents[0].selections, action }, genreId, [student]);
-        assert.ok(result.every(({ story }) => [...story.sections.join("\n\n")].length <= 140));
-      }
+    for (const [quality] of studentCategories.find((category) => category.id === "quality").choices) {
+      const student = { ...profiles[0], selections: { ...profiles[0].selections, quality } };
+      const result = secondChapterCandidates({ ...demoStudents[0].selections, action }, [student]);
+      assert.ok(result.every(({ story }) => {
+        const length = [...story.sections.join("\n\n").replace(/\s/gu, "")].length;
+        return length >= 140 && length <= 200;
+      }));
     }
   }
 });
@@ -64,18 +81,19 @@ test("temporary student profiles use PDF categories and are excluded by default"
     assert.deepEqual(new Set(generated.map((student) => student.selections[id])), new Set(choices.map(([value]) => value)));
   }
   assert.deepEqual(Object.keys(temporary).sort(), ["booth", "code", "name", "selections", "selectionsTemporary"]);
-  assert.equal(secondChapterCandidates(demoStudents[0].selections, "mystery", [temporary]).length, 0);
-  assert.equal(secondChapterCandidates(demoStudents[0].selections, "mystery", [temporary], true)[0].temporary, true);
+  assert.equal(secondChapterCandidates(demoStudents[0].selections, [temporary]).length, 0);
+  assert.equal(secondChapterCandidates(demoStudents[0].selections, [temporary], true)[0].temporary, true);
 });
 
 test("every student PDF option can be recommended and reflected in a valid story", () => {
   for (const { id, choices } of studentCategories) {
     for (const [value] of choices) {
       const student = { ...profiles[0], selections: { ...profiles[0].selections, [id]: value } };
-      const [candidate] = secondChapterCandidates(demoStudents[0].selections, "magical", [student]);
+      const [candidate] = secondChapterCandidates(demoStudents[0].selections, [student]);
       assert.ok(candidate);
       assert.doesNotMatch(`${candidate.reason}${candidate.story.sections.join("")}`, /undefined/u);
-      assert.ok([...candidate.story.sections.join("\n\n")].length <= 140);
+      const length = [...candidate.story.sections.join("\n\n").replace(/\s/gu, "")].length;
+      assert.ok(length >= 140 && length <= 200);
     }
   }
   assert.equal(validStudentSelections(demoStudents[0].selections), false);
@@ -119,9 +137,15 @@ new Function("module", "exports", "require", bundle.outputFiles[0].text)(
 const { readSecondChapter, createSecondChapter, generateSecondChapterImage, readSecondChapterImage,
   readGalleryBooks, readGallerySecondChapter, readGallerySecondChapterCover } = compiled.exports;
 const code = "AB23456789";
+const fillSection = (text, length) => text + "あ".repeat(length - [...text].length);
 const geminiResponse = {
   title: "窓辺の手紙",
-  sections: { ki: "主人公は古い手紙を拾った。", sho: "隣の人が文字をたどった。", ten: "それは自分への約束だった。", ketsu: "二人は窓を開けた。" },
+  sections: {
+    ki: fillSection("主人公は古い手紙を拾った。", 35),
+    sho: fillSection("隣の人が文字をたどった。", 35),
+    ten: fillSection("それは自分への約束だった。", 35),
+    ketsu: fillSection("二人は窓を開けた。", 35),
+  },
 };
 const row = {
   id: "11111111-1111-4111-8111-111111111111", code, visitor_name: "遥", selections: JSON.stringify(demoStudents[0].selections),
@@ -213,7 +237,12 @@ test("chapter creation keeps the existing novel and subsequent reads restore the
       const request = JSON.parse(init.body);
       const prompt = request.contents[0].parts[0].text;
       assert.match(prompt, /Student choices:/u);
-      assert.match(prompt, /洞察/u);
+      assert.match(prompt, /持ち味:/u);
+      assert.match(prompt, /食べ物「カレーライス」/u);
+      assert.match(prompt, /飲み物「コーヒー」/u);
+      assert.match(prompt, /果物「いちご」/u);
+      assert.match(prompt, /ジャンルを分類せず/u);
+      assert.doesNotMatch(prompt, /Genre:/u);
       assert.ok(!prompt.includes(row.visitor_name));
       assert.ok(!prompt.includes(code));
       assert.ok(!prompt.includes(profiles[0].name));
@@ -228,15 +257,23 @@ test("chapter creation keeps the existing novel and subsequent reads restore the
     }
     return Response.json([current]);
   });
-  const recommendation = await readSecondChapter(new Request(`https://app.invalid/?genre=magical`), code);
+  const recommendation = await readSecondChapter(new Request(`https://app.invalid/?recommend=1`), code);
   const candidates = (await recommendation.json()).candidates;
   assert.equal(candidates.length, 3);
+  const invalidFavorites = await createSecondChapter(new Request("https://app.invalid", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ studentCode: candidates[0].studentCode, favorites: { food: "好".repeat(41) } })
+  }), code);
+  assert.equal(invalidFavorites.status, 400);
   const create = () => createSecondChapter(new Request("https://app.invalid", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ genreId: "magical", studentCode: candidates[0].studentCode })
+    body: JSON.stringify({
+      studentCode: candidates[0].studentCode,
+      favorites: { food: "カレーライス", drink: "コーヒー", fruit: "いちご" }
+    })
   }), code);
   const first = await (await create()).json();
-  assert.equal(first.chapter.genreId, "magical");
+  assert.equal(Object.hasOwn(first.chapter, "genreId"), false);
   assert.equal(first.chapter.title, geminiResponse.title);
   assert.deepEqual(first.chapter.sections, Object.values(geminiResponse.sections));
   assert.equal(current.final_story, row.final_story);
@@ -257,7 +294,7 @@ test("missing chapter migration returns a useful error before reading or writing
   assert.match((await read.json()).error, /マイグレーション/u);
   const create = await createSecondChapter(new Request("https://app.invalid", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ genreId: "magical", studentCode: "K01" })
+    body: JSON.stringify({ studentCode: "K01" })
   }), code);
   assert.equal(create.status, 503);
   assert.match((await create.json()).error, /マイグレーション/u);
@@ -267,28 +304,27 @@ test("demo recommendations and creation require explicit opt-in and retain the t
   const current = { ...row, second_chapter: null };
   globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
   t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
-  const temporaryStudents = students.slice(3, 6).map(temporaryStudent);
   t.mock.method(globalThis, "fetch", async (url, init = {}) => {
     const parsed = new URL(url);
     if (parsed.hostname === "generativelanguage.googleapis.com") {
       return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(geminiResponse) }] } }] });
     }
-    if (parsed.pathname === "/rest/v1/students") return Response.json(temporaryStudents.map((data) => ({ data })));
+    if (parsed.pathname === "/rest/v1/students") return Response.json([]);
     if (init.method === "PATCH") {
       Object.assign(current, JSON.parse(init.body));
       return Response.json([{ id: current.id }]);
     }
     return Response.json([current]);
   });
-  const withoutDemo = await readSecondChapter(new Request("https://app.invalid/?genre=magical"), code);
+  const withoutDemo = await readSecondChapter(new Request("https://app.invalid/?recommend=1"), code);
   assert.equal(withoutDemo.status, 409);
-  const recommendation = await readSecondChapter(new Request("https://app.invalid/?genre=magical&demo=1"), code);
+  const recommendation = await readSecondChapter(new Request("https://app.invalid/?recommend=1&demo=1"), code);
   const { candidates } = await recommendation.json();
   assert.equal(candidates.length, 3);
   assert.ok(candidates.every((candidate) => candidate.temporary));
   const create = (demo) => createSecondChapter(new Request("https://app.invalid", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ genreId: "magical", studentCode: candidates[0].studentCode, demo }),
+    body: JSON.stringify({ studentCode: candidates[0].studentCode, demo }),
   }), code);
   assert.equal((await create(false)).status, 409);
   const result = await (await create(true)).json();
@@ -313,12 +349,44 @@ test("Gemini failures release the reservation without saving a template", async 
     return Response.json([current]);
   });
   const request = new Request("https://app.invalid", { method: "POST",
-    body: JSON.stringify({ genreId: "magical", studentCode: "K01" }) });
+    body: JSON.stringify({ studentCode: "K01" }) });
   const response = await createSecondChapter(request, code);
   assert.equal(response.status, 503);
   assert.match((await response.json()).error, /利用上限/u);
   assert.equal(current.second_chapter, null);
   assert.equal(current.final_story, row.final_story);
+});
+
+test("Gemini server failures save an explicitly marked 140-200-character fallback", async (t) => {
+  const current = { ...row };
+  let geminiCalls = 0;
+  globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
+  t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
+  t.mock.method(console, "error", () => {});
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") {
+      geminiCalls++;
+      return new Response(null, { status: 502 });
+    }
+    if (parsed.pathname === "/rest/v1/students") return Response.json(profiles.map((data) => ({ data })));
+    if (init.method === "PATCH") {
+      Object.assign(current, JSON.parse(init.body));
+      return Response.json([{ id: current.id }]);
+    }
+    return Response.json([current]);
+  });
+  const request = new Request("https://app.invalid", {
+    method: "POST", body: JSON.stringify({ studentCode: "K01" })
+  });
+  const response = await createSecondChapter(request, code);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.chapter.fallback, true);
+  assert.equal(geminiCalls, 3);
+  const length = [...result.chapter.sections.join("").replace(/\s/gu, "")].length;
+  assert.ok(length >= 140 && length <= 200);
+  assert.equal(JSON.parse(current.second_chapter).fallback, true);
 });
 
 test("Gemini failure logs identify known model settings without exposing other values", async (t) => {
@@ -344,7 +412,7 @@ test("Gemini failure logs identify known model settings without exposing other v
     if (setting === undefined) delete env.GEMINI_MODEL;
     else env.GEMINI_MODEL = setting;
     const response = await createSecondChapter(new Request("https://app.invalid", {
-      method: "POST", body: JSON.stringify({ genreId: "magical", studentCode: "K01" })
+      method: "POST", body: JSON.stringify({ studentCode: "K01" })
     }), code);
     assert.equal(response.status, 502);
     assert.deepEqual(errorLog.mock.calls.at(-1).arguments, [
@@ -379,7 +447,7 @@ test("concurrent chapter creation makes only one Gemini request", async (t) => {
     return Response.json([current]);
   });
   const request = () => new Request("https://app.invalid", { method: "POST",
-    body: JSON.stringify({ genreId: "magical", studentCode: "K01" }) });
+    body: JSON.stringify({ studentCode: "K01" }) });
   const first = createSecondChapter(request(), code);
   await called;
   assert.equal((await createSecondChapter(request(), code)).status, 409);
@@ -489,9 +557,9 @@ test("cover generation stores the generated image once, separate from the origin
   env.CLOUDFLARE_ACCOUNT_ID = "a".repeat(32);
   env.CLOUDFLARE_API_TOKEN = "test-only-token";
   t.after(() => { delete env.CLOUDFLARE_ACCOUNT_ID; delete env.CLOUDFLARE_API_TOKEN; });
-  const candidate = secondChapterCandidates(demoStudents[0].selections, "magical", profiles)[0];
+  const candidate = secondChapterCandidates(demoStudents[0].selections, profiles)[0];
   const current = { ...row, second_chapter: JSON.stringify({
-    genreId: "magical", studentCode: candidate.studentCode, studentName: candidate.studentName, ...candidate.story,
+    genreId: null, studentCode: candidate.studentCode, studentName: candidate.studentName, ...candidate.story,
   }) };
   let generated = 0;
   let uploaded = 0;

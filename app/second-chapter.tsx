@@ -2,15 +2,25 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { categories, genres } from "@/lib/story-data.mjs";
+import { categories } from "@/lib/story-data.mjs";
+import { studentCategories } from "@/lib/student-profiles.mjs";
 import type { Visit } from "@/lib/visit-types";
 import { CameraScanner, displayCode, readCode } from "./scanning";
 import { IdFigure } from "./visual";
 import { Bookshelf } from "./bookshelf";
 
-type Candidate = { studentCode: string; studentName: string; temporary: boolean; reason: string };
+type Candidate = {
+  studentCode: string; studentName: string; selections: Record<string, string>;
+  temporary: boolean; reason: string; synopsis: string;
+};
+type Favorites = { food: string; drink: string; fruit: string };
+const favoriteFields = [
+  { key: "food", label: "好きな食べ物", placeholder: "例：カレーライス", suggestions: ["カレーライス", "寿司", "ラーメン"] },
+  { key: "drink", label: "好きな飲み物", placeholder: "例：コーヒー", suggestions: ["コーヒー", "紅茶", "緑茶"] },
+  { key: "fruit", label: "好きな果物", placeholder: "例：いちご", suggestions: ["いちご", "りんご", "みかん"] },
+] as const;
 type Chapter = {
-  genreId: string; studentCode: string; studentName: string; temporary: boolean; title: string; sections: string[];
+  studentCode: string; studentName: string; temporary: boolean; fallback?: boolean; title: string; sections: string[];
   imageStatus: "pending" | "rendering" | "ready" | "failed"; imageMessage: string | null;
   imageRetryable: boolean; imageUrl: string | null;
 };
@@ -18,6 +28,9 @@ const subscribe = () => () => {};
 const isClient = () => true;
 const isServer = () => false;
 const motionQuery = "(prefers-reduced-motion: reduce)";
+const receptionHref = "/?view=visitor";
+const studentChoice = (categoryId: string, value: string) =>
+  studentCategories.find(({ id }) => id === categoryId)?.choices.find(([key]) => key === value)?.[1] ?? "";
 const subscribeMotion = (onChange: () => void) => {
   const media = window.matchMedia(motionQuery);
   media.addEventListener("change", onChange);
@@ -44,8 +57,10 @@ export function Receipt({ chapter, onCoverLoad, onCoverError }: {
   chapter: Chapter; onCoverLoad?: () => void; onCoverError?: () => void;
 }) {
   return <article className="chapter-receipt" aria-label="レシート印刷プレビュー">
+    {/* eslint-disable-next-line @next/next/no-img-element */}
     {chapter.imageUrl && <img src={chapter.imageUrl} alt="小説の表紙画像" onLoad={onCoverLoad} onError={onCoverError}/>}
     <h3>{chapter.title}</h3>
+    {chapter.fallback && <p>Gemini生成ではなく、応答がなかったため自動作成した小説です。</p>}
     <div className="chapter-receipt-story">{chapter.sections.map((section, index) => <p key={index}>{section}</p>)}</div>
   </article>;
 }
@@ -79,8 +94,6 @@ function AnimatedStory({ chapter }: { chapter: Chapter }) {
       timer = window.setTimeout(() => setPlaying(false), 0);
     } else {
       const characters = scenes.map((scene) => Array.from(scene.text));
-      const fast = ["adventure", "science", "surreal"].includes(chapter.genreId);
-      const slow = ["mystery", "suspense", "horror", "philosophy"].includes(chapter.genreId);
       let section = 0;
       let visible = 0;
       const advance = () => {
@@ -88,7 +101,7 @@ function AnimatedStory({ chapter }: { chapter: Chapter }) {
           const character = characters[section][visible++];
           setCursor({ section, visible });
           const pause = /[。！？]/u.test(character) ? 320 : /[、，]/u.test(character) ? 140 : 0;
-          timer = window.setTimeout(advance, (fast ? 65 : slow ? 110 : 85) + pause);
+          timer = window.setTimeout(advance, 85 + pause);
         } else if (section < characters.length - 1) {
           timer = window.setTimeout(() => {
             section++;
@@ -103,7 +116,7 @@ function AnimatedStory({ chapter }: { chapter: Chapter }) {
       timer = window.setTimeout(advance, 350);
     }
     return () => window.clearTimeout(timer);
-  }, [playing, scenes, chapter.genreId, reducedMotion]);
+  }, [playing, scenes, reducedMotion]);
 
   function replay() {
     setCursor({ section: 0, visible: 0 });
@@ -113,7 +126,7 @@ function AnimatedStory({ chapter }: { chapter: Chapter }) {
   return <section className="chapter-reading" ref={readingRef}>
     <h2>{chapter.title}</h2>
     {playing ? <>
-      <div className="chapter-motion-stage" data-genre={chapter.genreId} data-turn={scenes[cursor.section]?.turn} aria-hidden="true">
+      <div className="chapter-motion-stage" data-turn={scenes[cursor.section]?.turn} aria-hidden="true">
         <p className="chapter-motion-text" key={cursor.section}>
           {Array.from(scenes[cursor.section]?.text ?? "").slice(0, cursor.visible).map((character, index) =>
             <span className="chapter-motion-character" key={index}>{character}</span>)}
@@ -138,10 +151,11 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   const [input, setInput] = useState(incomingCode ? displayCode(incomingCode) : "");
   const [camera, setCamera] = useState(false);
   const [visit, setVisit] = useState<Visit | null>(null);
-  const [genreId, setGenreId] = useState("");
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [studentCode, setStudentCode] = useState("");
   const [demo, setDemo] = useState(false);
+  const [favorites, setFavorites] = useState<Favorites>({ food: "", drink: "", fruit: "" });
+  const [stage, setStage] = useState<"favorites" | "students">("favorites");
   const [chapter, setChapter] = useState<Chapter | null>(null);
   const [busy, setBusy] = useState(Boolean(incomingCode));
   const [error, setError] = useState("");
@@ -185,15 +199,16 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
     window.history.replaceState(null, "", "/?view=second");
     void load(incomingCode);
   }, [incomingCode, load]);
-  async function recommend(id: string) {
-    setGenreId(id);
+  async function recommend() {
     setCandidates([]);
     setStudentCode("");
     setError("");
     setBusy(true);
     try {
-      const result = await chapterRequest<{ candidates: Candidate[] }>(`${base}?genre=${encodeURIComponent(id)}${demo ? "&demo=1" : ""}`);
+      const result = await chapterRequest<{ candidates: Candidate[] }>(`${base}?recommend=1${demo ? "&demo=1" : ""}`);
       setCandidates(result.candidates);
+      setStudentCode(result.candidates[0]?.studentCode ?? "");
+      setStage("students");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "推薦を取得できませんでした。");
     } finally { setBusy(false); }
@@ -204,7 +219,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
     try {
       const result = await chapterRequest<{ chapter: Chapter }>(base, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ genreId, studentCode, demo })
+        body: JSON.stringify({ studentCode, demo, favorites })
       });
       setChapter(result.chapter);
     } catch (cause) {
@@ -228,81 +243,149 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
     } finally { setBusy(false); }
   }
   function reset() {
-    setVisit(null); setChapter(null); setGenreId(""); setCandidates([]); setStudentCode(""); setInput(""); setError(""); setDemo(false);
+    setVisit(null); setChapter(null); setCandidates([]); setStudentCode(""); setInput(""); setError(""); setDemo(false);
+    setFavorites({ food: "", drink: "", fruit: "" }); setStage("favorites");
   }
 
   return <div className="chapter-booth">
-    <header><p className="eyebrow">第二章</p><h1>出会いから、小さな物語を。</h1></header>
-    {!visit ? <section className="chapter-step">
-      <h2>受付のIDを読み取る</h2>
-      <p>受付で作ったQRコードをかざしてください。</p>
-      {camera ? <CameraScanner onRead={(text) => void load(text)} onClose={() => setCamera(false)}/> :
-        <button className="button button-primary" type="button" disabled={busy} onClick={() => setCamera(true)}>カメラを開く</button>}
-      <form className="code-form" onSubmit={(event) => { event.preventDefault(); void load(input); }}>
-        <label htmlFor="chapter-code">受付コード</label>
-        <div className="code-input-row">
-          <input id="chapter-code" value={input} onChange={(event) => setInput(event.currentTarget.value)}
-            autoCapitalize="characters" autoComplete="off" placeholder="5文字−5文字"/>
-          <button className="button button-secondary" disabled={busy} type="submit">IDを開く</button>
-        </div>
-      </form>
-    </section> : <>
+    <header className="chapter-heading">
+      <p className="eyebrow">第二章 <span>/</span> CHAPTER TWO</p>
+      <h1>出会いから、<br/>小さな物語を。</h1>
+      <p>あなたのIDをひらいて、学生との新しい出会いを始めましょう。</p>
+    </header>
+    {!visit ? <div className="chapter-intro-grid">
+      <section className="chapter-contents-panel">
+        <h2>みんなの小説</h2>
+        <p>出会いが重なるたび、物語は広がっていく。</p>
+        <Bookshelf variant="contents"/>
+      </section>
+      <div>
+        <section className="chapter-step chapter-scan-card">
+          <span className="chapter-step-number">01</span>
+          <h2>受付のIDを読み取る</h2>
+          <p>受付でもらったQRコードをかざしてください。<br/>あなたのIDと、選んだ言葉を読み込みます。</p>
+          {camera ? <CameraScanner onRead={(text) => void load(text)} onClose={() => setCamera(false)}/> :
+            <button className="button button-primary full-width" type="button" disabled={busy} onClick={() => setCamera(true)}>QRコードを読み取る　→</button>}
+          <form className="code-form" onSubmit={(event) => { event.preventDefault(); void load(input); }}>
+            <label htmlFor="chapter-code">または、受付コードを入力</label>
+            <input id="chapter-code" value={input} onChange={(event) => setInput(event.currentTarget.value)}
+              autoCapitalize="characters" autoComplete="off" placeholder="例：37VP4-VTKT6"/>
+            <button className="button button-secondary full-width" disabled={busy} type="submit">このIDで進む　→</button>
+          </form>
+        </section>
+        <p className="chapter-reception-link">まだIDをつくっていませんか？<br/><a href={receptionHref}>受付・来場者ページでIDをつくる　↗</a></p>
+        <p className="chapter-flow-note">IDをひらく　→　好きなものを答える　→　学生と出会う</p>
+      </div>
+    </div> : <>
       <section className="chapter-id">
-        <IdFigure picks={visit.selections}/><div><h2>{visit.name}さんのID</h2>
-          <ul>{categories.map(({ id, label, choices }) => <li key={id}>{label}：{choices.find(([key]) => key === visit.selections[id])?.[1]}</li>)}</ul>
+        <IdFigure picks={visit.selections}/><div className="chapter-id-content"><h2>{visit.name}さんのID</h2>
+          <ul>{categories.map(({ id, label, choices }) => <li key={id}><span>{label}</span>
+            <strong>{choices.find(([key]) => key === visit.selections[id])?.[1]}</strong></li>)}</ul>
         </div>
       </section>
       {!chapter ? <>
-        <section className="chapter-step">
-          <label><input type="checkbox" checked={demo} disabled={busy} onChange={(event) => {
-            setDemo(event.currentTarget.checked); setGenreId(""); setCandidates([]); setStudentCode(""); setError("");
-          }}/> デモモード：仮の学生プロフィールを推薦に含める</label>
-          <p>試作用です。小説はIDごとに1作品保存されるため、試作用のIDを使ってください。</p>
-        </section>
-        <section className="chapter-step"><h2>どんなジャンルの小説をつくりますか？</h2>
-          <div className="chapter-genres">{Object.entries(genres).map(([id, [label, description]]) =>
-            <button type="button" key={id} disabled={busy} aria-pressed={genreId === id}
-              onClick={() => void recommend(id)}><strong>{label}</strong><span>{description}</span></button>)}</div>
-        </section>
-        {candidates.length > 0 && <section className="chapter-step">
-          <h2>おすすめの学生</h2>
-          <div className="chapter-candidates">{candidates.map((candidate) =>
+        <nav className="chapter-progress" aria-label="小説をつくる手順">
+          <button type="button" className={stage === "favorites" ? "is-current" : ""} onClick={() => setStage("favorites")}>01　好きなものを答える</button>
+          <button type="button" className={stage === "students" ? "is-current" : ""} disabled={!candidates.length}
+            onClick={() => setStage("students")}>02　学生と出会う</button>
+          <span>03　小説を持ち帰る</span>
+        </nav>
+        {stage === "favorites" ? <section className="chapter-preferences">
+          <header className="chapter-section-heading">
+            <p className="eyebrow">第二章 <span>/</span> あなたを知る</p>
+            <h2>あなたの「好き」を、<br/>物語のきっかけに。</h2>
+            <p>IDに、もう少しだけあなたらしさを。好きなものを教えてください。</p>
+          </header>
+          <form onSubmit={(event) => { event.preventDefault(); void recommend(); }}>
+            <div className="chapter-preference-fields">
+              {favoriteFields.map(({ key, label, placeholder, suggestions }, index) => <div className="chapter-preference-field" key={key}>
+                <span className="chapter-step-number">{String(index + 1).padStart(2, "0")}</span>
+                <label htmlFor={`chapter-favorite-${key}`}><strong>{label}</strong></label>
+                <input id={`chapter-favorite-${key}`} value={favorites[key]} maxLength={40} autoComplete="off" placeholder={placeholder}
+                  onChange={(event) => setFavorites((current) => ({ ...current, [key]: event.currentTarget.value }))}/>
+                <div className="chapter-preference-options" role="group" aria-label={`${label}の候補`}>
+                  {suggestions.map((suggestion) => <button className="chapter-preference-option" type="button" key={suggestion}
+                    aria-pressed={favorites[key] === suggestion}
+                    onClick={() => setFavorites((current) => ({ ...current, [key]: suggestion }))}>{suggestion}</button>)}
+                </div>
+              </div>)}
+            </div>
+            <p className="chapter-preference-note">この答えが、小説の中に登場するかもしれません。</p>
+            <label className="chapter-demo-toggle"><input type="checkbox" checked={demo} disabled={busy} onChange={(event) => {
+              setDemo(event.currentTarget.checked); setCandidates([]); setStudentCode(""); setError("");
+            }}/> デモモード：仮の学生プロフィールを推薦に含める</label>
+            <div className="chapter-step-actions">
+              <button className="text-button" type="button" onClick={reset}>← IDを読み込み直す</button>
+              <button className="button button-primary" type="submit" disabled={busy}>
+                {busy ? "学生を探しています" : "学生との出会いへ　→"}
+              </button>
+            </div>
+          </form>
+        </section> : <section className="chapter-students">
+          <header className="chapter-section-heading">
+            <p className="eyebrow">第二章 <span>/</span> 学生と出会う</p>
+            <h2>誰かの個性と、<br/>あなたの物語が出会う。</h2>
+            <p>あなたの原動力と興味・関心を手がかりに、思考・行動パターンと持ち味が異なる学生を3人ご紹介します。</p>
+          </header>
+          <section className="chapter-preview">
+            <div><p>物語のプレビュー</p><h3>出会いから生まれる物語</h3><span>ジャンルを決めず、人物の選択から物語をつくります。</span></div>
+            <p>{candidates.find((candidate) => candidate.studentCode === studentCode)?.synopsis ?? candidates[0]?.synopsis}</p>
+          </section>
+          <h2 className="chapter-list-heading">おすすめ学生</h2>
+          <p className="chapter-section-caption">それぞれの持ち味から、気になる1人を。</p>
+          <div className="chapter-candidates">{candidates.map((candidate, index) =>
             <label key={candidate.studentCode} className="chapter-candidate">
+              <span className="chapter-candidate-meta">学生 {String(index + 1).padStart(2, "0")}
+                <span>{studentCode === candidate.studentCode ? "● 選択中" : "○ 選ぶ"}</span></span>
               <input type="radio" name="student" value={candidate.studentCode}
                 checked={studentCode === candidate.studentCode} onChange={() => setStudentCode(candidate.studentCode)}/>
-              <strong>{candidate.studentName}（{candidate.studentCode}）{candidate.temporary && "［仮データ］"}</strong>
-              <p>{candidate.reason}</p>
+              <strong>{studentChoice("motivation", candidate.selections.motivation)}から、
+                {studentChoice("interest", candidate.selections.interest)}へ。</strong>
+              <p>{studentChoice("action", candidate.selections.action)} / {studentChoice("quality", candidate.selections.quality)}</p>
+              <p>{candidate.reason}　{candidate.studentName}（{candidate.studentCode}）{candidate.temporary && "［仮データ］"}</p>
             </label>)}</div>
-          <button className="button button-primary" type="button" disabled={!studentCode || busy}
-            onClick={() => void create()}>{busy ? "小説をつくっています" : "小説をつくる"}</button>
+          <div className="chapter-step-actions">
+            <button className="text-button" type="button" onClick={() => setStage("favorites")}>← 好きなものを編集する</button>
+            <button className="button button-primary" type="button" disabled={!studentCode || busy}
+              onClick={() => void create()}>{busy ? "小説をつくっています" : "この学生と小説を作り始める　→"}</button>
+          </div>
         </section>}
       </> : <>
+        <nav className="chapter-progress" aria-label="小説をつくる手順">
+          <span>01　好きなものを答える</span><span>02　学生と出会う</span><span className="is-current">03　小説を持ち帰る</span>
+        </nav>
         {chapter.temporary && <p className="feedback">仮の学生プロフィールを使った小説です。</p>}
-        <AnimatedStory chapter={chapter}/>
-        <section className="chapter-step"><h2>表紙とレシート印刷</h2>
-          <p>表紙画像の生成にはCloudflare Workers AIを使用します。利用枠を超えると料金が発生する場合があります。</p>
-          {chapter.imageStatus !== "ready" && <button className="button button-secondary" type="button"
-            disabled={busy || chapter.imageStatus === "rendering" || !chapter.imageRetryable}
-            onClick={() => void cover()}>{busy || chapter.imageStatus === "rendering" ? "表紙を生成中" : "確認して表紙をつくる"}</button>}
-          {chapter.imageMessage && <p className="feedback" role="status">{chapter.imageMessage}</p>}
-          {chapter.imageUrl && <>
-            <p>印刷プレビュー：58 mmのレシート用紙に、表紙・題名・本文を片面で続けて印刷します。本文は読みやすい横書きです。</p>
-            <p>印刷画面で58 mmロール紙、倍率100%、ヘッダー・フッターなしを選んでください。プリンターによって設定や印刷結果が異なるため、事前に試し刷りしてください。</p>
-            <Receipt chapter={chapter} onCoverLoad={() => setLoadedCover(chapter.imageUrl ?? "")}
-              onCoverError={() => { setLoadedCover(""); setError("表紙画像を読み込めませんでした。再読み込みしてください。"); }}/>
-            <button className="button button-primary" type="button" disabled={!mounted || loadedCover !== chapter.imageUrl}
-              onClick={() => window.print()}>印刷する</button>
-            {mounted && createPortal(<div className="chapter-print-root"><Receipt chapter={chapter}/></div>, document.body)}
-          </>}
-        </section>
-        <section className="chapter-step">
-          <h2>学生に会いに行こう</h2>
-          <p>できた小説を持って、{chapter.studentName}さん（{chapter.studentCode}）のところへ行って、見せてみてください。</p>
-        </section>
+        {chapter.fallback && <p className="feedback" role="status">Gemini生成ではなく、応答がなかったため自動作成した小説を表示しています。</p>}
+        <div className="chapter-story-layout">
+          <AnimatedStory chapter={chapter}/>
+          <aside className="chapter-takeaway">
+            <div className="chapter-takeaway-cover">
+              {chapter.imageUrl ? <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={chapter.imageUrl} alt={`${chapter.title}の表紙画像`}/>
+              </> :
+                <div><span>克 × 進</span><strong>{chapter.title}</strong></div>}
+            </div>
+            <h2>物語を、あなたのもとへ。</h2>
+            <p>今日の出会いを、読み返せるかたちに。小説を保存してお持ち帰りください。</p>
+            {chapter.imageStatus !== "ready" && <button className="button button-primary full-width" type="button"
+              disabled={busy || chapter.imageStatus === "rendering" || !chapter.imageRetryable}
+              onClick={() => void cover()}>{busy || chapter.imageStatus === "rendering" ? "表紙を準備しています" : "小説を持ち帰る　↓"}</button>}
+            {chapter.imageMessage && <p className="feedback" role="status">{chapter.imageMessage}</p>}
+            {chapter.imageUrl && <>
+              <p className="chapter-print-note">印刷画面で58 mmロール紙、倍率100%、ヘッダー・フッターなしを選んでください。</p>
+              <Receipt chapter={chapter} onCoverLoad={() => setLoadedCover(chapter.imageUrl ?? "")}
+                onCoverError={() => { setLoadedCover(""); setError("表紙画像を読み込めませんでした。再読み込みしてください。"); }}/>
+              <button className="button button-secondary full-width" type="button" disabled={!mounted || loadedCover !== chapter.imageUrl}
+                onClick={() => window.print()}>印刷する</button>
+              {mounted && createPortal(<div className="chapter-print-root"><Receipt chapter={chapter}/></div>, document.body)}
+            </>}
+          </aside>
+        </div>
+        <p className="chapter-student-visit">別の学生と、もうひとつの物語を。 <button className="text-button" type="button" disabled={busy} onClick={reset}>学生を選び直す　→</button></p>
       </>}
       <button className="text-button" type="button" disabled={busy} onClick={reset}>別のIDを読み取る</button>
     </>}
-    <Bookshelf variant="contents"/>
     {error && <p className="feedback" role="alert">{error}</p>}
   </div>;
 }

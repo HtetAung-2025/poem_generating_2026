@@ -208,7 +208,7 @@ export function ScanStudent({ visits, students, onScan, onClose }: {
   }
 
   return <Modal title="学生のIDを読み取る" onClose={onClose}>
-    <p className="modal-intro">プレゼンを聞いたら、学生ブースのQRコードを読み取ってください。</p>
+    <p className="modal-intro">プレゼンを聞いて、物語に登場させる学生を一人選び、学生ブースのQRコードを読み取ってください。</p>
     {camera ? <CameraScanner onRead={(text) => void scan(text)} onClose={() => setCamera(false)}/> :
       <button className="button button-primary full-width" type="button" onClick={() => setCamera(true)} disabled={busy}><Icon name="camera"/>カメラを開く</button>}
     <form className="code-form" onSubmit={(event) => { event.preventDefault(); void scan(input); }}>
@@ -244,13 +244,6 @@ export function VisitPass({ visit, destination = "booth" }: { visit: Visit; dest
     <div className="pass-code"><span>受付コード</span><strong>{displayCode(visit.code)}</strong></div>
     <a className="button button-secondary full-width" href={query}><Icon name="window" size={17}/>この端末で{destination === "second" ? "第二章" : "出会いブース"}を開く</a>
   </>;
-}
-
-export function FinishPass({ visit, onClose }: { visit: Visit; onClose: () => void }) {
-  return <Modal title="出会いブースで仕上げる" onClose={onClose}>
-    <p className="modal-intro">最初に使ったこのQRコードを、もう一度ブースのスタッフに見せてください。</p>
-    <VisitPass visit={visit}/>
-  </Modal>;
 }
 
 export function BlankState({ onRetry, error }: { onRetry: () => void; error: string }) {
