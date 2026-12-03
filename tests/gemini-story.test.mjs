@@ -80,14 +80,14 @@ test("the saved opening and draft are anonymized in transit and the exact openin
   mockGemini(t, { title: "明日の空欄", sections }, (_url, request) => {
     const payload = JSON.stringify(request);
     assert.ok(!payload.includes("遥"));
-    assert.match(payload, /原動力: 誰かのために/u);
-    assert.match(payload, /思考・行動のパターン: じっくり観察する/u);
+    assert.match(payload, /原動力: 貢献/u);
+    assert.match(payload, /思考・行動パターン: 観察型/u);
     assert.ok(payload.includes("消えかけた看板"));
   });
   const story = await generateGeminiStory({
     ...finalInput, visitorName: "遥", opening,
     draft: `${opening}\n\n${sections.sho}`,
-    selections: { motivation: "care", interest: "people", action: "observe", quality: "empathy" },
+    selections: { motivation: "contribution", interest: "people", action: "observant", quality: "insight" },
     encounters: [{ name: "三浦灯", source: { motif: "消えかけた看板" } }]
   });
   assert.equal(story.text.split("\n\n")[0], opening);
@@ -157,7 +157,7 @@ test("a completed cake novel preserves its opening and enforces 140–200 charac
 
 test("second chapter enforces 140–200 characters, excluding whitespace, and requires a title", async (t) => {
   const second = { apiKey: "test-key", stage: "second", genre: "幻想文学",
-    selections: { motivation: "curiosity", interest: "people", action: "reflect", quality: "empathy" },
+    selections: { motivation: "expression", interest: "people", action: "intuitive", quality: "insight" },
     student: { selections: { motivation: "creation", interest: "technology", action: "active", quality: "expression" } } };
   const sectionsWithLength = (length) => ({
     ki: "あ".repeat(length - 3), sho: "い", ten: "う", ketsu: "え"
@@ -168,7 +168,7 @@ test("second chapter enforces 140–200 characters, excluding whitespace, and re
   mockGemini(t, { title: "窓", sections: boundary }, (_url, request) => {
     const prompt = request.contents[0].parts[0].text;
     assert.match(prompt, /160〜180文字を目標にし、必ず140〜200文字に収める/u);
-    assert.match(prompt, /原動力: 好奇心/u);
+    assert.match(prompt, /原動力: 表現/u);
     assert.match(prompt, /原動力: 創造/u);
     assert.match(prompt, /持ち味: 表現/u);
   });

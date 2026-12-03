@@ -48,6 +48,7 @@ type SecondChapter = {
   genreId: string | null;
   studentCode: string;
   studentName: string;
+  studentBooth?: string;
   temporary?: boolean;
   fallback?: boolean;
   title: string;
@@ -352,12 +353,15 @@ export async function readVisit(code: string) {
   return row ? json({ visit: present(row) }) : unknownVisit();
 }
 
-function presentChapter(row: VisitRow, chapter: SecondChapter) {
+async function presentChapter(row: VisitRow, chapter: SecondChapter) {
   const illustration = chapter.illustration;
   const ready = illustration?.status === "ready" && illustration.key?.startsWith(IMAGE_OBJECT_PREFIX);
   const expired = illustration?.status === "rendering" && Date.now() - (illustration.started ?? 0) > IMAGE_LEASE_MS;
+  const student = chapter.studentBooth == null ? await findStudent(chapter.studentCode) : undefined;
+  const studentBooth = chapter.studentBooth ?? student?.booth ??
+    (chapter.temporary ? students.find(({ code }) => code === chapter.studentCode)?.booth : undefined) ?? null;
   return {
-    studentCode: chapter.studentCode, studentName: chapter.studentName, temporary: chapter.temporary === true,
+    studentCode: chapter.studentCode, studentName: chapter.studentName, studentBooth, temporary: chapter.temporary === true,
     ...(chapter.fallback ? { fallback: true } : {}),
     title: chapter.title, sections: chapter.sections,
     imageStatus: ready ? "ready" : expired ? "failed" : illustration?.status ?? "pending",
@@ -403,7 +407,7 @@ export async function readSecondChapter(request: Request, code: string) {
     return json({ candidates: candidates.map(({ studentCode, studentName, selections, temporary, reason, profileIntroduction }) =>
       ({ studentCode, studentName, selections, temporary, reason, profileIntroduction })) });
   }
-  return json({ visit: present(row), chapter: chapter ? presentChapter(row, chapter) : null });
+  return json({ visit: present(row), chapter: chapter ? await presentChapter(row, chapter) : null });
 }
 
 async function writeSecondChapter(row: VisitRow, chapter: ChapterState | null) {
@@ -521,7 +525,7 @@ export async function createSecondChapter(request: Request, code: string) {
   let reservation: {
     job: string;
     fallbackStory: { title: string; sections: string[] };
-    student: { studentCode: string; studentName: string; selections: Record<string, string>; temporary: boolean };
+    student: { studentCode: string; studentName: string; studentBooth: string; selections: Record<string, string>; temporary: boolean };
   } | null = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     const row = await lookup(code);
@@ -532,7 +536,7 @@ export async function createSecondChapter(request: Request, code: string) {
     }
     if (row.second_chapter) {
       const current = JSON.parse(row.second_chapter) as ChapterState;
-      if (!isChapterGeneration(current)) return json({ chapter: presentChapter(row, current) });
+      if (!isChapterGeneration(current)) return json({ chapter: await presentChapter(row, current) });
       if (Date.now() - current.started <= CHAPTER_LEASE_MS) return problem("小説を生成中です。しばらくしてから開き直してください。", 409);
     }
     const includeTemporary = input.demo === true;
@@ -584,7 +588,7 @@ export async function createSecondChapter(request: Request, code: string) {
     console.error("second_chapter_gemini_failed", { status: error.status, model });
     if (!openingSections && error.status >= 500 && error.status <= 599) {
       const fallbackChapter: SecondChapter = {
-        genreId: null, studentCode: reservation.student.studentCode, studentName: reservation.student.studentName,
+        genreId: null, studentCode: reservation.student.studentCode, studentName: reservation.student.studentName, studentBooth: reservation.student.studentBooth,
         temporary: reservation.student.temporary, fallback: true,
         title: reservation.fallbackStory.title, sections: reservation.fallbackStory.sections,
         completedAt: Date.now()
@@ -595,7 +599,7 @@ export async function createSecondChapter(request: Request, code: string) {
       }
       const saved = await lookup(code);
       if (!saved) return unknownVisit();
-      return json({ chapter: presentChapter(saved, fallbackChapter) });
+      return json({ chapter: await presentChapter(saved, fallbackChapter) });
     }
     if (!await finishChapterGeneration(code, reservation.job, null)) {
       console.error("second_chapter_generation_release_failed");
@@ -607,7 +611,7 @@ export async function createSecondChapter(request: Request, code: string) {
     return problem("Geminiで小説を生成できませんでした。もう一度お試しください。", 502);
   }
   const chapter: SecondChapter = {
-    genreId: null, studentCode: reservation.student.studentCode, studentName: reservation.student.studentName,
+    genreId: null, studentCode: reservation.student.studentCode, studentName: reservation.student.studentName, studentBooth: reservation.student.studentBooth,
     temporary: reservation.student.temporary, title: generated.title, sections: generated.text.split("\n\n"),
     completedAt: Date.now()
   };
@@ -617,7 +621,7 @@ export async function createSecondChapter(request: Request, code: string) {
   }
   const saved = await lookup(code);
   if (!saved) return unknownVisit();
-  return json({ chapter: presentChapter(saved, chapter) });
+  return json({ chapter: await presentChapter(saved, chapter) });
 }
 
 export async function readBooks(request?: Request) {
@@ -1350,7 +1354,7 @@ export async function generateSecondChapterImage(code: string) {
     if (!row?.second_chapter) return problem("先に小説を完成させてください。", 409);
     const chapter = JSON.parse(row.second_chapter) as ChapterState;
     if (isChapterGeneration(chapter)) return problem("先に小説の生成が完了するまでお待ちください。", 409);
-    const state = presentChapter(row, chapter);
+    const state = await presentChapter(row, chapter);
     if (state.imageStatus === "ready" || state.imageStatus === "rendering") return json({ chapter: state });
     if (!state.imageRetryable) return problem(state.imageMessage ?? "再試行できません。", 409);
     const job = crypto.randomUUID();
@@ -1389,5 +1393,5 @@ export async function generateSecondChapterImage(code: string) {
   }
   const latest = await lookup(code);
   if (!latest?.second_chapter) return problem("小説の読み込みに失敗しました。", 503);
-  return json({ chapter: presentChapter(latest, JSON.parse(latest.second_chapter) as SecondChapter) });
+  return json({ chapter: await presentChapter(latest, JSON.parse(latest.second_chapter) as SecondChapter) });
 }

@@ -16,7 +16,7 @@ type Candidate = {
 type Opening = { title: string; sections: string[] };
 const foodSuggestions = ["カレーライス", "寿司", "ラーメン"];
 type Chapter = {
-  studentCode: string; studentName: string; temporary: boolean; fallback?: boolean; title: string; sections: string[];
+  studentCode: string; studentName: string; studentBooth?: string | null; temporary: boolean; fallback?: boolean; title: string; sections: string[];
   imageStatus: "pending" | "rendering" | "ready" | "failed"; imageMessage: string | null;
   imageRetryable: boolean; imageUrl: string | null;
 };
@@ -49,6 +49,13 @@ export async function chapterRequest<T>(path: string, init?: RequestInit): Promi
   return data;
 }
 
+function StudentVisit({ chapter }: { chapter: Chapter }) {
+  return <p className="student-visit-message">
+    {chapter.studentName}さんのところに行ってみてください。
+    {chapter.studentBooth ? `ブース番号は${chapter.studentBooth}です。` : "ブース番号はスタッフにお尋ねください。"}
+  </p>;
+}
+
 export function Receipt({ chapter, onCoverLoad, onCoverError }: {
   chapter: Chapter; onCoverLoad?: () => void; onCoverError?: () => void;
 }) {
@@ -58,6 +65,7 @@ export function Receipt({ chapter, onCoverLoad, onCoverError }: {
     <h3>{chapter.title}</h3>
     {chapter.fallback && <p>Gemini生成ではなく、応答がなかったため自動作成した小説です。</p>}
     <div className="chapter-receipt-story">{chapter.sections.map((section, index) => <p key={index}>{section}</p>)}</div>
+    <StudentVisit chapter={chapter}/>
   </article>;
 }
 
@@ -140,6 +148,7 @@ function AnimatedStory({ chapter }: { chapter: Chapter }) {
       {!reducedMotion &&
         <button className="text-button" type="button" onClick={replay}>もう一度見る</button>}
     </>}
+    <StudentVisit chapter={chapter}/>
   </section>;
 }
 
@@ -430,6 +439,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
           </aside>
         </div>
         <p className="chapter-student-visit">別の学生と、もうひとつの物語を。 <button className="text-button" type="button" disabled={busy} onClick={reset}>学生を選び直す　→</button></p>
+        <p>{chapter.studentName}さんのところに行ってみてください。</p>
       </>}
       <button className="text-button" type="button" disabled={busy} onClick={reset}>別のIDを読み取る</button>
     </>}

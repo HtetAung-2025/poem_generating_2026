@@ -9,7 +9,7 @@ function* allSelections(index = 0, chosen = {}) {
   for (const [key] of choices) yield* allSelections(index + 1, { ...chosen, [id]: key });
 }
 
-const example = { motivation: "inquiry", interest: "culture", action: "observe", quality: "empathy" };
+const example = { motivation: "inquiry", interest: "society", action: "observant", quality: "insight" };
 const cakeOpening = (name) =>
   `${name}は町のケーキコンテストで、ぶどうを使った新作ケーキを作ろうと思いついた。`;
 
@@ -20,11 +20,10 @@ test("visitor answers start an unclassified grape-cake story", () => {
   assert.equal(original.body, cakeOpening("遥"));
   assert.doesNotMatch(original.body, /光|山|海|夜|星|風/u);
   assert.equal(validSelections(example), true);
-  assert.equal(validSelections({ ...example, action: ["observe", "reflect"] }), false);
+  assert.equal(validSelections({ ...example, action: ["observant", "analytical"] }), false);
   assert.equal(validSelections({ ...example, extra: "a" }), false);
-  for (const category of categories) {
-    assert.equal(new Set(category.choices.map(([, , shape]) => shape)).size, category.choices.length);
-  }
+  assert.equal(validSelections({ ...example, action: "observe" }), true);
+  assert.equal(categories.map(({ choices }) => choices.length).join(), "9,8,9,8");
 });
 
 test("choosing one student completes a four-part novel of 140–200 characters", () => {

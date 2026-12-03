@@ -69,6 +69,20 @@ function BookPrintContent({ book, edition }: { book: Book; edition: OpenEdition 
   </article>;
 }
 
+export function BookReceipt({ book, edition }: { book: Book; edition: OpenEdition }) {
+  const coverUrl = edition.imageUrl ?? book.coverUrl;
+  const paragraphs = edition.story.body.split(/\n{2,}/u).filter((paragraph) => paragraph.trim());
+  return <article className="chapter-receipt book-receipt" aria-label="レシート印刷">
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    {coverUrl && <img src={coverUrl} alt={`${edition.story.title}の表紙画像`} />}
+    <h3>{edition.story.title}</h3>
+    <p className="book-receipt-author">{book.author}</p>
+    <div className="chapter-receipt-story">
+      {paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}
+    </div>
+  </article>;
+}
+
 function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
   const [edition, setEdition] = useState<OpenEdition | null>(null);
   const [busy, setBusy] = useState(true);
@@ -114,13 +128,13 @@ function BookReader({ book, onClose }: { book: Book; onClose: () => void }) {
       <button className="button button-secondary" type="button" onClick={() => setRetry((value) => value + 1)}>再読み込み</button>
     </>}
     {edition && <>
-      <p className="book-print-note">表紙と本文を印刷用に整えました。印刷ボタンから印刷、またはPDFとして保存できます。</p>
+      <p className="book-print-note">印刷時はレシート形式になります。印刷画面で58 mmロール紙、倍率100%、ヘッダー・フッターなしを選んでください。PDFとして保存することもできます。</p>
       <BookPrintContent book={book} edition={edition}/>
       <button className="button button-primary full-width book-print-action" type="button" onClick={() => window.print()}>
         印刷する
       </button>
       {createPortal(<div className="book-print-root">
-        <BookPrintContent book={book} edition={edition}/>
+        <BookReceipt book={book} edition={edition}/>
       </div>, document.body)}
     </>}
   </Modal>;

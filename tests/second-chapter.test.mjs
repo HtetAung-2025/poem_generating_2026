@@ -35,6 +35,7 @@ test("recommendations match visitor traits, diversify students, and do not assig
   assert.equal(new Set(result.map(({ selections }) => selections.action)).size, 3);
   assert.equal(new Set(result.map(({ selections }) => selections.quality)).size, 3);
   for (const candidate of result) {
+    assert.equal(candidate.studentBooth, profiles.find(({ code }) => code === candidate.studentCode).booth);
     assert.equal(candidate.story.sections.length, 4);
     const length = [...candidate.story.sections.join("\n\n").replace(/\s/gu, "")].length;
     assert.ok(length >= 140 && length <= 200);
@@ -98,7 +99,7 @@ test("every student PDF option can be recommended and reflected in a valid story
       assert.ok(length >= 140 && length <= 200);
     }
   }
-  assert.equal(validStudentSelections(demoStudents[0].selections), false);
+  assert.equal(validStudentSelections({ ...demoStudents[0].selections, action: "observe" }), false);
 });
 
 test("the reception pass points to the second chapter without changing the legacy pass", async () => {
@@ -302,6 +303,9 @@ test("chapter creation keeps the existing novel and subsequent reads restore the
     })
   }), code);
   const first = await (await create()).json();
+  const expectedBooth = profiles.find(({ code }) => code === candidates[0].studentCode).booth;
+  assert.equal(first.chapter.studentBooth, expectedBooth);
+  assert.equal(JSON.parse(current.second_chapter).studentBooth, expectedBooth);
   assert.equal(Object.hasOwn(first.chapter, "genreId"), false);
   assert.equal(first.chapter.title, completed.title);
   assert.deepEqual(first.chapter.sections, Object.values(completed.sections));
@@ -311,6 +315,22 @@ test("chapter creation keeps the existing novel and subsequent reads restore the
   assert.deepEqual(read.chapter, first.chapter);
   assert.deepEqual((await (await create()).json()).chapter, first.chapter);
   assert.equal(generationCalls, 2);
+});
+
+test("previously saved chapters look up the actual student booth", async (t) => {
+  const oldChapter = {
+    studentCode: "K01", studentName: "学生", title: "物語", sections: ["本文"]
+  };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === "/rest/v1/students") {
+      assert.equal(parsed.searchParams.get("code"), "eq.K01");
+      return Response.json([{ data: { ...profiles[0], booth: "42" } }]);
+    }
+    return Response.json([{ ...row, second_chapter: JSON.stringify(oldChapter) }]);
+  });
+  const response = await readSecondChapter(new Request("https://app.invalid"), code);
+  assert.equal((await response.json()).chapter.studentBooth, "42");
 });
 
 test("a failed Gemini opening releases its reservation without saving an invented start", async (t) => {
@@ -562,7 +582,7 @@ test("staff can replace temporary PDF answers with actual student answers", asyn
     method: "PATCH", headers: { "X-Student-Admin-Password": password, "Content-Type": "application/json" },
     body: JSON.stringify({ selections }),
   });
-  assert.equal((await admin.exports.updateStudentSelections(request(demoStudents[0].selections), current.code)).status, 400);
+  assert.equal((await admin.exports.updateStudentSelections(request({ ...demoStudents[0].selections, action: "observe" }), current.code)).status, 400);
   const response = await admin.exports.updateStudentSelections(request(profiles[0].selections), current.code);
   assert.equal(response.status, 200);
   assert.deepEqual(saved.selections, profiles[0].selections);
@@ -594,12 +614,44 @@ test("receipt renders the cover, title and four story sections in reading order"
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
   const html = renderToStaticMarkup(React.createElement(ui.exports.Receipt, {
-    chapter: { title: "窓辺の手紙", sections: Object.values(geminiResponse.sections), imageUrl: "/cover" }
+    chapter: { title: "窓辺の手紙", sections: Object.values(geminiResponse.sections), imageUrl: "/cover",
+      studentName: "三浦 灯", studentBooth: "42" }
   }));
   const content = html.slice(html.indexOf("<article"));
-  const positions = ["<img", "窓辺の手紙", ...Object.values(geminiResponse.sections)].map((part) => content.indexOf(part));
+  const positions = ["<img", "窓辺の手紙", ...Object.values(geminiResponse.sections), "三浦 灯", "42"].map((part) => content.indexOf(part));
   assert.ok(positions.every((position) => position >= 0));
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
+  const missingBooth = renderToStaticMarkup(React.createElement(ui.exports.Receipt, {
+    chapter: { title: "窓辺の手紙", sections: ["本文"], studentName: "三浦 灯", studentBooth: null }
+  }));
+  assert.match(missingBooth, /ブース番号はスタッフにお尋ねください/u);
+});
+
+test("gallery receipt prints the cover, title, author and story without a cover page", async () => {
+  const uiBundle = await build({
+    entryPoints: [new URL("../app/bookshelf.tsx", import.meta.url).pathname],
+    bundle: true, platform: "node", format: "cjs", packages: "external", write: false,
+  });
+  const ui = { exports: {} };
+  const require = createRequire(import.meta.url);
+  new Function("module", "exports", "require", uiBundle.outputFiles[0].text)(ui, ui.exports, require);
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const props = {
+    book: { author: "作者", coverUrl: "/fallback" },
+    edition: { imageUrl: "/cover", story: { title: "窓辺の手紙", body: "第一段落。\n\n第二段落。" } }
+  };
+  const html = renderToStaticMarkup(React.createElement(ui.exports.BookReceipt, props));
+  const content = html.slice(html.indexOf("<article"));
+  const positions = ["<img", "窓辺の手紙</h3>", "作者", "第一段落。", "第二段落。"].map((part) => content.indexOf(part));
+  assert.ok(positions.every((position) => position >= 0));
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
+  assert.match(content, /src="\/cover"/u);
+  assert.doesNotMatch(content, /book-print-cover/u);
+  const fallback = renderToStaticMarkup(React.createElement(ui.exports.BookReceipt, {
+    ...props, edition: { ...props.edition, imageUrl: null }
+  }));
+  assert.match(fallback, /src="\/fallback"/u);
 });
 
 test("kinetic scenes preserve every character in order and mark the story's turn", async () => {
@@ -650,6 +702,9 @@ test("cover generation stores the generated image once, separate from the origin
     if (parsed.pathname.startsWith("/storage/v1/object/authenticated/novel-images/")) {
       return new Response(Uint8Array.from([255, 216, 255]), { headers: { "Content-Type": "image/jpeg" } });
     }
+    if (parsed.pathname === "/rest/v1/students") {
+      return Response.json(profiles.filter((student) => parsed.searchParams.get("code") === `eq.${student.code}`).map((data) => ({ data })));
+    }
     assert.equal(parsed.pathname, "/rest/v1/visits");
     if (init.method === "PATCH") {
       Object.assign(current, JSON.parse(init.body));
@@ -661,6 +716,7 @@ test("cover generation stores the generated image once, separate from the origin
   assert.equal(response.status, 200);
   const { chapter } = await response.json();
   assert.equal(chapter.imageStatus, "ready");
+  assert.equal(chapter.studentBooth, candidate.studentBooth);
   assert.equal(current.final_story, row.final_story);
   assert.equal((await readSecondChapterImage(new Request("https://app.invalid/image"), code)).status, 200);
   assert.equal((await generateSecondChapterImage(code)).status, 200);

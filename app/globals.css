@@ -130,6 +130,10 @@
 .chapter-receipt h3 { margin: 5mm 0; text-align: center; font-size: 13pt; line-height: 1.4; overflow-wrap: anywhere; }
 .chapter-receipt-story { font-size: 10pt; line-height: 1.8; overflow-wrap: anywhere; }
 .chapter-receipt-story p + p { margin-top: 3mm; }
+.student-visit-message { margin-top: 1.5em; overflow-wrap: anywhere; }
+.chapter-receipt .student-visit-message { font-size: 10pt; line-height: 1.8; }
+.book-receipt img { max-height: 44mm; object-fit: contain; }
+.book-receipt-author { margin: -2mm 0 4mm; text-align: center; font-size: 10pt; overflow-wrap: anywhere; }
 .chapter-print-root, .book-print-root { display: none; }
 
 @page { size: auto; margin: 0; }
@@ -137,19 +141,6 @@
   body > :not(.chapter-print-root):not(.book-print-root) { display: none !important; }
   .chapter-print-root, .book-print-root { display: block; }
   .chapter-receipt { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .book-print-root { padding: 14mm 16mm; color: #181818; background: #fff; }
-  .book-print-preview { display: block; width: 100%; max-width: none; color: #181818; background: #fff; }
-  .book-print-cover {
-    width: 100%; height: 265mm; min-height: 0; aspect-ratio: auto;
-    break-after: page; page-break-after: always; print-color-adjust: exact; -webkit-print-color-adjust: exact;
-  }
-  .book-print-cover-copy { padding: 18mm; }
-  .book-print-cover-copy h2 { font-size: 30pt; }
-  .book-print-story { max-width: 170mm; margin: 0 auto; padding: 0; }
-  .book-print-story-heading { margin-bottom: 12mm; }
-  .book-print-story-heading h2 { font-size: 22pt; }
-  .book-print-body { font-size: 11pt; line-height: 1.9; }
-  .book-print-body p { margin: 0 0 1.2em; break-inside: avoid; orphans: 3; widows: 3; }
 }
 @font-face {
   font-family: "Exhibition Serif";
