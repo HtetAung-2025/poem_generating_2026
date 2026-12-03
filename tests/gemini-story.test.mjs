@@ -49,6 +49,69 @@ test("Gemini story generation requires a server API key", async () => {
   );
 });
 
+test("poem generation uses an anonymized story and preserves short lines", async (t) => {
+  const poem = "小さな約束を手のひらに\n今日の続きを歩いてゆく\n明日の椅子をひとつ置こう";
+  mockGemini(t, { lines: poem.split("\n") }, (_url, request) => {
+    const prompt = request.contents[0].parts[0].text;
+    assert.match(prompt, /オリジナルの日本語の短い詩/u);
+    assert.match(prompt, /散文や小説の段落ではなく/u);
+    assert.doesNotMatch(prompt, /遥|三浦\s*灯/u);
+    assert.match(prompt, /既存の歌詞/u);
+    assert.equal(request.generationConfig.responseSchema.properties.lines.type, "ARRAY");
+  });
+  const result = await generateGeminiStory({
+    apiKey: "test-key", stage: "poem", visitorName: "遥", student: { name: "三浦 灯" },
+    draft: "遥は三浦灯と椅子を並べた。"
+  });
+  assert.equal(result.text, poem);
+});
+
+test("poem generation uses the supplied memory and student traits again when retrying", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    calls++;
+    const prompt = JSON.parse(init.body).contents[0].parts[0].text;
+    assert.match(prompt, /自転車で友達と帰った/u);
+    assert.match(prompt, /思い出にある言葉や情景/u);
+    assert.match(prompt, /選ばれた学生のプロフィール: 原動力: 探究、興味・関心: 物語・世界観、思考・行動パターン: 観察型、持ち味: 洞察/u);
+    assert.doesNotMatch(prompt, /三浦\s*灯/u);
+    const lines = calls === 1 ? ["帰り道を歩いた。"] : ["自転車を押して", "友達と帰った", "同じ道をゆく"];
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ lines }) }] } }] });
+  });
+  const result = await generateGeminiStory({
+    apiKey: "test-key", stage: "poem", memory: "自転車で友達と帰った",
+    student: { name: "三浦 灯", selections: { motivation: "inquiry", interest: "story", action: "observant", quality: "insight" } }
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.text, "自転車を押して\n友達と帰った\n同じ道をゆく");
+});
+
+test("poem generation retries a line longer than 30 characters", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    const lines = calls === 1 ? ["あ".repeat(31), "今日のこと", "明日のこと"] :
+      ["小さな約束を手のひらに", "今日の続きを歩いてゆく", "明日の椅子をひとつ置こう"];
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ lines }) }] } }] });
+  });
+  const result = await generateGeminiStory({ apiKey: "test-key", stage: "poem", draft: "短い物語。" });
+  assert.equal(calls, 2);
+  assert.equal(result.text.split("\n").length, 3);
+});
+
+test("poem generation rejects embedded newlines and too many lines", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    const lines = calls++ === 0 ? ["一行目\n二行目", "三行目", "四行目"] : Array(7).fill("短い行");
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ lines }) }] } }] });
+  });
+  await assert.rejects(
+    generateGeminiStory({ apiKey: "test-key", stage: "poem", draft: "短い物語。" }),
+    (error) => error instanceof GeminiStoryError && error.status === 502
+  );
+  assert.equal(calls, 2);
+});
+
 test("a completed story requires all four stages and renders them in story order", async (t) => {
   // The provider may serialize object keys in a different order.
   mockGemini(t, { title: "明日の空欄", sections: {

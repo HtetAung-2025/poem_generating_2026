@@ -11,6 +11,7 @@ import {
   appendDraft, compose, countCharacters, createOriginal, firstDraft, prepareDrafts
 } from "./story.mjs";
 import { genres, legacyGenreIds, students, validSelections } from "./story-data.mjs";
+import { validStudentSelections } from "./student-profiles.mjs";
 import type { Book, Draft, Original, Student, Story, Visit } from "./visit-types";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -20,6 +21,7 @@ const IMAGE_OBJECT_PREFIX = "ai-images/";
 const IMAGE_STORAGE_BUCKET = "novel-images";
 const IMAGE_LEASE_MS = 120_000;
 const CHAPTER_LEASE_MS = 90_000;
+const POEM_LEASE_MS = 180_000;
 
 function recommendationRandom(seedText: string) {
   let state = 2166136261;
@@ -44,17 +46,26 @@ type Illustration = {
 type SavedFinalStory = Story & {
   illustration?: Illustration;
 };
+type ChapterPoem = {
+  status: "generating" | "ready" | "failed";
+  job?: string;
+  started?: number;
+  text?: string;
+  message?: string;
+};
 type SecondChapter = {
   genreId: string | null;
   studentCode: string;
   studentName: string;
   studentBooth?: string;
+  studentSelections?: Record<string, string>;
   temporary?: boolean;
   fallback?: boolean;
   title: string;
   sections: string[];
   completedAt?: number;
   illustration?: Illustration;
+  poem?: ChapterPoem;
 };
 type ChapterGeneration = { kind: "generating"; job: string; started: number };
 type ChapterState = SecondChapter | ChapterGeneration;
@@ -360,10 +371,13 @@ async function presentChapter(row: VisitRow, chapter: SecondChapter) {
   const student = chapter.studentBooth == null ? await findStudent(chapter.studentCode) : undefined;
   const studentBooth = chapter.studentBooth ?? student?.booth ??
     (chapter.temporary ? students.find(({ code }) => code === chapter.studentCode)?.booth : undefined) ?? null;
+  const poemExpired = chapter.poem?.status === "generating" && Date.now() - (chapter.poem.started ?? 0) > POEM_LEASE_MS;
   return {
     studentCode: chapter.studentCode, studentName: chapter.studentName, studentBooth, temporary: chapter.temporary === true,
     ...(chapter.fallback ? { fallback: true } : {}),
     title: chapter.title, sections: chapter.sections,
+    poem: poemExpired ? { status: "failed", message: "詩の生成結果を確認できませんでした。もう一度お試しください。" } :
+      chapter.poem ? { status: chapter.poem.status, text: chapter.poem.text, message: chapter.poem.message } : null,
     imageStatus: ready ? "ready" : expired ? "failed" : illustration?.status ?? "pending",
     imageMessage: expired ? "生成結果を確認できませんでした。重複課金を避けるため再試行を停止しました。" : illustration?.message ?? null,
     imageRetryable: !expired && illustration?.retryable !== false,
@@ -420,6 +434,84 @@ async function writeSecondChapter(row: VisitRow, chapter: ChapterState | null) {
   return Boolean((await db().prepare(`
     UPDATE visits SET second_chapter = ?, revision = ? WHERE id = ? AND revision = ?
   `).bind(secondChapter, row.revision + 1, row.id, row.revision).run()).meta.changes);
+}
+
+async function updateChapterPoem(code: string, job: string, poem: ChapterPoem) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const row = await lookup(code);
+    if (!row?.second_chapter) return false;
+    const chapter = JSON.parse(row.second_chapter) as ChapterState;
+    if (isChapterGeneration(chapter) || chapter.poem?.job !== job) return false;
+    if (await writeSecondChapter(row, { ...chapter, poem })) return true;
+  }
+  return false;
+}
+
+export async function generateSecondChapterPoem(code: string, input: unknown = "") {
+  if (typeof input !== "string" || [...input.trim()].length > 120 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(input)) {
+    return problem("思い出は120文字以内で入力してください。", 400);
+  }
+  const memory = input.trim();
+  if (!env.GEMINI_API_KEY?.trim()) return problem("Gemini APIキーが設定されていません。管理者にお問い合わせください。", 503);
+  let reservation: { row: VisitRow; chapter: SecondChapter; job: string; studentSelections: Record<string, string> } | null = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const row = await lookup(code);
+    if (!row?.second_chapter) return problem("先に小説を完成させてください。", 409);
+    const chapter = JSON.parse(row.second_chapter) as ChapterState;
+    if (isChapterGeneration(chapter)) return problem("先に小説の生成が完了するまでお待ちください。", 409);
+    if (chapter.poem?.status === "ready" ||
+        (chapter.poem?.status === "generating" && Date.now() - (chapter.poem.started ?? 0) <= POEM_LEASE_MS)) {
+      return json({ chapter: await presentChapter(row, chapter) });
+    }
+    let studentSelections = chapter.studentSelections;
+    if (!studentSelections) {
+      const temporary = chapter.temporary && students.find(({ code }) => code === chapter.studentCode);
+      const student = temporary ? temporaryStudent(temporary) :
+        chapter.temporary ? undefined : await findStudent(chapter.studentCode);
+      studentSelections = student?.selections ?? undefined;
+    }
+    if (!studentSelections || !validStudentSelections(studentSelections)) {
+      return problem("選んだ学生のプロフィールを確認できません。スタッフにお問い合わせください。", 409);
+    }
+    const job = crypto.randomUUID();
+    if (await writeSecondChapter(row, { ...chapter, poem: { status: "generating", job, started: Date.now() } })) {
+      reservation = { row, chapter, job, studentSelections };
+      break;
+    }
+  }
+  if (!reservation) return problem("ほかの画面で更新中です。もう一度お試しください。", 409);
+  const { row, chapter, job, studentSelections } = reservation;
+  let text: string;
+  try {
+    const result = await generateGeminiStory({
+      ...geminiStoryConfig(), stage: "poem", visitorName: row.visitor_name,
+      student: { name: chapter.studentName, selections: studentSelections }, memory,
+      draft: memory ? undefined : chapter.sections.join("\n\n")
+    });
+    text = result.text;
+  } catch (error) {
+    if (!(error instanceof GeminiStoryError)) {
+      if (!await updateChapterPoem(code, job, { status: "failed", message: "詩を生成できませんでした。もう一度お試しください。" })) {
+        console.error("second_chapter_poem_state_save_failed");
+      }
+      throw error;
+    }
+    console.error("second_chapter_poem_generation_failed", { status: error.status, reason: error.message });
+    const message = error.status === 429 ? "Geminiの利用上限に達しました。時間をおいて再試行してください。" :
+      "詩を生成できませんでした。もう一度お試しください。";
+    if (!await updateChapterPoem(code, job, { status: "failed", message })) {
+      console.error("second_chapter_poem_state_save_failed");
+      return problem("詩の生成状態を保存できませんでした。管理者にお問い合わせください。", 503);
+    }
+    return problem(message, error.status === 429 ? 503 : 502);
+  }
+  if (!await updateChapterPoem(code, job, { status: "ready", text })) {
+    console.error("second_chapter_poem_state_save_failed");
+    return problem("詩の保存を確認できませんでした。管理者にお問い合わせください。", 503);
+  }
+  const latest = await lookup(code);
+  if (!latest?.second_chapter) return problem("小説の読み込みに失敗しました。", 503);
+  return json({ chapter: await presentChapter(latest, JSON.parse(latest.second_chapter) as SecondChapter) });
 }
 
 async function finishChapterGeneration(code: string, job: string, chapter: SecondChapter | null) {
@@ -589,7 +681,7 @@ export async function createSecondChapter(request: Request, code: string) {
     if (!openingSections && error.status >= 500 && error.status <= 599) {
       const fallbackChapter: SecondChapter = {
         genreId: null, studentCode: reservation.student.studentCode, studentName: reservation.student.studentName, studentBooth: reservation.student.studentBooth,
-        temporary: reservation.student.temporary, fallback: true,
+        studentSelections: reservation.student.selections, temporary: reservation.student.temporary, fallback: true,
         title: reservation.fallbackStory.title, sections: reservation.fallbackStory.sections,
         completedAt: Date.now()
       };
@@ -612,7 +704,7 @@ export async function createSecondChapter(request: Request, code: string) {
   }
   const chapter: SecondChapter = {
     genreId: null, studentCode: reservation.student.studentCode, studentName: reservation.student.studentName, studentBooth: reservation.student.studentBooth,
-    temporary: reservation.student.temporary, title: generated.title, sections: generated.text.split("\n\n"),
+    studentSelections: reservation.student.selections, temporary: reservation.student.temporary, title: generated.title, sections: generated.text.split("\n\n"),
     completedAt: Date.now()
   };
   if (!await finishChapterGeneration(code, reservation.job, chapter)) {

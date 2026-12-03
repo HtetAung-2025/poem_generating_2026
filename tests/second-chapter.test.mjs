@@ -138,7 +138,7 @@ new Function("module", "exports", "require", bundle.outputFiles[0].text)(
   compiled, compiled.exports, createRequire(import.meta.url),
 );
 const { readSecondChapter, createSecondChapter, generateSecondChapterImage, readSecondChapterImage,
-  readGalleryBooks, readGallerySecondChapter, readGallerySecondChapterCover } = compiled.exports;
+  generateSecondChapterPoem, readGalleryBooks, readGallerySecondChapter, readGallerySecondChapterCover } = compiled.exports;
 const code = "AB23456789";
 const fillSection = (text, length) => text + "あ".repeat(length - [...text].length);
 const geminiResponse = {
@@ -306,6 +306,8 @@ test("chapter creation keeps the existing novel and subsequent reads restore the
   const expectedBooth = profiles.find(({ code }) => code === candidates[0].studentCode).booth;
   assert.equal(first.chapter.studentBooth, expectedBooth);
   assert.equal(JSON.parse(current.second_chapter).studentBooth, expectedBooth);
+  assert.deepEqual(JSON.parse(current.second_chapter).studentSelections, candidates[0].selections);
+  assert.equal(Object.hasOwn(first.chapter, "studentSelections"), false);
   assert.equal(Object.hasOwn(first.chapter, "genreId"), false);
   assert.equal(first.chapter.title, completed.title);
   assert.deepEqual(first.chapter.sections, Object.values(completed.sections));
@@ -331,6 +333,200 @@ test("previously saved chapters look up the actual student booth", async (t) => 
   });
   const response = await readSecondChapter(new Request("https://app.invalid"), code);
   assert.equal((await response.json()).chapter.studentBooth, "42");
+});
+
+test("poem generation saves once and preserves the novel and concurrent cover updates", async (t) => {
+  const poemText = "小さな約束を手のひらに\n今日の続きを歩いてゆく\n明日の椅子をひとつ置こう";
+  const original = {
+    studentCode: "K01", studentName: "学生", studentBooth: "01", studentSelections: profiles[0].selections,
+    title: "物語", sections: ["小さな約束を交わした。", "二人は椅子を並べた。"]
+  };
+  const current = { ...row, second_chapter: JSON.stringify(original) };
+  globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
+  t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
+  let release;
+  let started;
+  const waiting = new Promise((resolve) => { release = resolve; });
+  const called = new Promise((resolve) => { started = resolve; });
+  let generations = 0;
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") {
+      generations++;
+      const prompt = JSON.parse(init.body).contents[0].parts[0].text;
+      assert.match(prompt, /友達と自転車で帰った/u);
+      assert.match(prompt, /選ばれた学生のプロフィール: 原動力: 探究、興味・関心: 物語・世界観、思考・行動パターン: 観察型、持ち味: 洞察/u);
+      assert.doesNotMatch(prompt, /二人は椅子を並べた/u);
+      started();
+      await waiting;
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ lines: poemText.split("\n") }) }] } }] });
+    }
+    assert.notEqual(parsed.pathname, "/rest/v1/students");
+    if (init.method === "PATCH") {
+      if (parsed.searchParams.get("revision") !== `eq.${current.revision}`) return Response.json([]);
+      Object.assign(current, JSON.parse(init.body));
+      return Response.json([{ id: current.id }]);
+    }
+    return Response.json([current]);
+  });
+  const first = generateSecondChapterPoem(code, "友達と自転車で帰った");
+  await called;
+  const concurrent = await (await generateSecondChapterPoem(code)).json();
+  assert.equal(concurrent.chapter.poem.status, "generating");
+  const stored = JSON.parse(current.second_chapter);
+  current.second_chapter = JSON.stringify({ ...stored, illustration: { status: "failed", message: "cover" } });
+  current.revision++;
+  release();
+  const response = await (await first).json();
+  assert.equal(response.chapter.poem.text, poemText);
+  const saved = JSON.parse(current.second_chapter);
+  assert.deepEqual(saved.sections, original.sections);
+  assert.equal(saved.illustration.message, "cover");
+  assert.equal(saved.poem.text, poemText);
+  assert.doesNotMatch(current.second_chapter, /友達と自転車で帰った/u);
+  const restored = await (await readSecondChapter(new Request("https://app.invalid"), code)).json();
+  assert.equal(restored.chapter.poem.text, poemText);
+  await generateSecondChapterPoem(code);
+  assert.equal(generations, 1);
+});
+
+test("poem memory rejects invalid input without calling Gemini", async () => {
+  assert.equal((await generateSecondChapterPoem(code, "あ".repeat(121))).status, 400);
+  assert.equal((await generateSecondChapterPoem(code, { text: "思い出" })).status, 400);
+  assert.equal((await generateSecondChapterPoem(code, "思い出\u0000")).status, 400);
+});
+
+test("poem generation reports a missing legacy profile without modifying the chapter", async (t) => {
+  const chapter = { studentCode: "K01", studentName: "学生", studentBooth: "01", title: "物語", sections: ["本文"] };
+  const current = { ...row, second_chapter: JSON.stringify(chapter) };
+  globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
+  t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === "/rest/v1/students") return Response.json([]);
+    assert.equal(parsed.pathname, "/rest/v1/visits");
+    assert.notEqual(init.method, "PATCH");
+    return Response.json([current]);
+  });
+  const result = await generateSecondChapterPoem(code, "思い出");
+  assert.equal(result.status, 409);
+  assert.match((await result.json()).error, /学生のプロフィール/u);
+  assert.deepEqual(JSON.parse(current.second_chapter), chapter);
+});
+
+test("legacy temporary chapters use their temporary profile, not a later registered one", async (t) => {
+  const current = { ...row, second_chapter: JSON.stringify({
+    studentCode: "K01", studentName: "学生", studentBooth: "01", temporary: true, title: "物語", sections: ["本文"]
+  }) };
+  globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
+  t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") {
+      const prompt = JSON.parse(init.body).contents[0].parts[0].text;
+      const temporary = temporaryStudent(students[0]).selections;
+      for (const { id, label, choices } of studentCategories) {
+        assert.ok(prompt.includes(`${label}: ${choices.find(([key]) => key === temporary[id])[1]}`));
+      }
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+        lines: ["帰り道を歩く", "声が重なる", "同じ速さで"]
+      }) }] } }] });
+    }
+    assert.notEqual(parsed.pathname, "/rest/v1/students");
+    if (init.method === "PATCH") {
+      Object.assign(current, JSON.parse(init.body));
+      return Response.json([{ id: current.id }]);
+    }
+    return Response.json([current]);
+  });
+  assert.equal((await generateSecondChapterPoem(code, "帰り道")).status, 200);
+});
+
+test("poem route forwards the chosen memory and rejects malformed JSON", async (t) => {
+  const routeBundle = await build({
+    entryPoints: [new URL("../app/api/visits/[code]/second-chapter/poem/route.ts", import.meta.url).pathname],
+    bundle: true, platform: "node", format: "cjs", write: false,
+    plugins: [{
+      name: "test-environment",
+      setup(builder) {
+        builder.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: "env", namespace: "env" }));
+        builder.onLoad({ filter: /.*/, namespace: "env" }, () => ({
+          contents: "export const env = globalThis.__chapterTestEnv;"
+        }));
+      },
+    }],
+  });
+  const route = { exports: {} };
+  new Function("module", "exports", "require", routeBundle.outputFiles[0].text)(
+    route, route.exports, createRequire(import.meta.url),
+  );
+  const current = { ...row, second_chapter: JSON.stringify({
+    studentCode: "K01", studentName: "学生", studentBooth: "01", title: "物語", sections: ["小説の本文"]
+  }) };
+  globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
+  t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") {
+      const prompt = JSON.parse(init.body).contents[0].parts[0].text;
+      assert.match(prompt, /自転車で友達と帰った/u);
+      assert.match(prompt, /選ばれた学生のプロフィール: 原動力: 探究/u);
+      assert.doesNotMatch(prompt, /小説の本文/u);
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+        lines: ["自転車を押して", "友達と帰った", "同じ道をゆく"]
+      }) }] } }] });
+    }
+    if (parsed.pathname === "/rest/v1/students") return Response.json([{ data: profiles[0] }]);
+    if (init.method === "PATCH") {
+      Object.assign(current, JSON.parse(init.body));
+      return Response.json([{ id: current.id }]);
+    }
+    return Response.json([current]);
+  });
+  const params = { params: Promise.resolve({ code }) };
+  const malformed = await route.exports.POST(new Request("https://app.invalid", { method: "POST", body: "{" }), params);
+  assert.equal(malformed.status, 400);
+  const result = await route.exports.POST(new Request("https://app.invalid", {
+    method: "POST", body: JSON.stringify({ memory: "自転車で友達と帰った" })
+  }), params);
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).chapter.poem.status, "ready");
+});
+
+test("poem failure preserves the novel and permits an explicit retry", async (t) => {
+  const original = {
+    studentCode: "K01", studentName: "学生", studentBooth: "01", studentSelections: profiles[0].selections,
+    title: "物語", sections: ["小さな約束を交わした。", "二人は椅子を並べた。"]
+  };
+  const current = { ...row, second_chapter: JSON.stringify(original) };
+  globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
+  t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
+  t.mock.method(console, "error", () => {});
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") {
+      calls++;
+      if (calls === 1) return new Response(null, { status: 429 });
+      assert.match(JSON.parse(init.body).contents[0].parts[0].text, /二人は椅子を並べた/u);
+      assert.match(JSON.parse(init.body).contents[0].parts[0].text, /選ばれた学生のプロフィール: 原動力: 探究/u);
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+        lines: ["小さな約束を手のひらに", "今日の続きを歩いてゆく", "明日の椅子をひとつ置こう"]
+      }) }] } }] });
+    }
+    if (init.method === "PATCH") {
+      Object.assign(current, JSON.parse(init.body));
+      return Response.json([{ id: current.id }]);
+    }
+    return Response.json([current]);
+  });
+  const failure = await generateSecondChapterPoem(code);
+  assert.equal(failure.status, 503);
+  assert.equal(JSON.parse(current.second_chapter).poem.status, "failed");
+  assert.deepEqual(JSON.parse(current.second_chapter).sections, original.sections);
+  const retry = await (await generateSecondChapterPoem(code)).json();
+  assert.equal(retry.chapter.poem.status, "ready");
+  assert.equal(calls, 2);
 });
 
 test("a failed Gemini opening releases its reservation without saving an invented start", async (t) => {
@@ -625,6 +821,12 @@ test("receipt renders the cover, title and four story sections in reading order"
     chapter: { title: "窓辺の手紙", sections: ["本文"], studentName: "三浦 灯", studentBooth: null }
   }));
   assert.match(missingBooth, /ブース番号はスタッフにお尋ねください/u);
+  const poem = renderToStaticMarkup(React.createElement(ui.exports.PoemReceipt, {
+    text: "帰り道を歩く\n声が重なる\n同じ速さで"
+  }));
+  assert.match(poem, /思い出の詩/u);
+  assert.match(poem, /帰り道を歩く\n声が重なる\n同じ速さで/u);
+  assert.doesNotMatch(poem, /<img|小説の表紙画像/u);
 });
 
 test("gallery receipt prints the cover, title, author and story without a cover page", async () => {

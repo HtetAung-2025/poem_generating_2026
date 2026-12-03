@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { categories } from "@/lib/story-data.mjs";
 import { studentCategories } from "@/lib/student-profiles.mjs";
 import type { Visit } from "@/lib/visit-types";
@@ -15,8 +15,21 @@ type Candidate = {
 };
 type Opening = { title: string; sections: string[] };
 const foodSuggestions = ["カレーライス", "寿司", "ラーメン"];
+const memorySuggestions = [
+  "誰かと一緒に笑った時間",
+  "友達と帰り道を歩いた日",
+  "家族と食卓を囲んだ日",
+  "誰かに励ましてもらったこと",
+  "大切な人に気持ちを伝えた日",
+  "夢中になって何かを作った時間",
+  "初めてのことに挑戦した日",
+  "季節の変化を感じた瞬間",
+  "思いがけない贈り物をもらった日",
+  "何気ない一日が特別に感じたこと"
+];
 type Chapter = {
   studentCode: string; studentName: string; studentBooth?: string | null; temporary: boolean; fallback?: boolean; title: string; sections: string[];
+  poem?: { status: "generating" | "ready" | "failed"; text?: string; message?: string } | null;
   imageStatus: "pending" | "rendering" | "ready" | "failed"; imageMessage: string | null;
   imageRetryable: boolean; imageUrl: string | null;
 };
@@ -66,6 +79,13 @@ export function Receipt({ chapter, onCoverLoad, onCoverError }: {
     {chapter.fallback && <p>Gemini生成ではなく、応答がなかったため自動作成した小説です。</p>}
     <div className="chapter-receipt-story">{chapter.sections.map((section, index) => <p key={index}>{section}</p>)}</div>
     <StudentVisit chapter={chapter}/>
+  </article>;
+}
+
+export function PoemReceipt({ text }: { text: string }) {
+  return <article className="chapter-receipt" aria-label="詩のレシート">
+    <h3>思い出の詩</h3>
+    <p className="chapter-receipt-story poem-receipt-text">{text}</p>
   </article>;
 }
 
@@ -166,16 +186,78 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   const [busy, setBusy] = useState(Boolean(incomingCode));
   const [error, setError] = useState("");
   const [loadedCover, setLoadedCover] = useState("");
+  const [poemBusy, setPoemBusy] = useState(false);
+  const [poemError, setPoemError] = useState("");
+  const [printTarget, setPrintTarget] = useState<"novel" | "poem">("novel");
+  const [memoryChoice, setMemoryChoice] = useState("");
+  const [memoryText, setMemoryText] = useState("");
   const mounted = useSyncExternalStore(subscribe, isClient, isServer);
   const initialRead = useRef(false);
+  const currentPoemBase = useRef("");
+  const poemRequest = useRef("");
   const base = visit ? `/api/visits/${visit.code}/second-chapter` : "";
+
+  useEffect(() => {
+    const resetPrintTarget = () => setPrintTarget("novel");
+    window.addEventListener("afterprint", resetPrintTarget);
+    return () => window.removeEventListener("afterprint", resetPrintTarget);
+  }, []);
+
+  function print(target: "novel" | "poem") {
+    flushSync(() => setPrintTarget(target));
+    window.print();
+  }
+
+  useEffect(() => {
+    currentPoemBase.current = base;
+    return () => { currentPoemBase.current = ""; };
+  }, [base]);
+
+  async function generatePoem(memory: string) {
+    if (!base || poemRequest.current === base) return;
+    poemRequest.current = base;
+    setPoemBusy(true);
+    setPoemError("");
+    try {
+      const result = await chapterRequest<{ chapter: Chapter }>(`${base}/poem`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memory })
+      });
+      if (currentPoemBase.current === base) setChapter((current) => current && { ...current, poem: result.chapter.poem });
+    } catch (cause) {
+      if (currentPoemBase.current === base) setPoemError(cause instanceof Error ? cause.message : "詩を生成できませんでした。");
+    } finally {
+      if (poemRequest.current === base) poemRequest.current = "";
+      if (currentPoemBase.current === base) setPoemBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!base || chapter?.poem?.status !== "generating") return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void chapterRequest<{ chapter: Chapter | null }>(base).then((result) => {
+        if (active && result.chapter) {
+          setPoemError("");
+          setChapter((current) => current && {
+            ...current, poem: current.poem?.status === "ready" ? current.poem : result.chapter?.poem
+          });
+        }
+      }).catch((cause: unknown) => {
+        if (active) setPoemError(cause instanceof Error ? cause.message : "詩の状態を確認できませんでした。");
+      });
+    }, 3000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [base, chapter?.poem?.status]);
 
   useEffect(() => {
     if (!base || chapter?.imageStatus !== "rendering") return;
     let active = true;
     const timer = window.setInterval(() => {
       void chapterRequest<{ chapter: Chapter | null }>(base).then((result) => {
-        if (active) setChapter(result.chapter);
+        if (active) setChapter((current) => result.chapter && {
+          ...result.chapter, poem: current?.poem?.status === "ready" ? current.poem : result.chapter.poem
+        });
       }).catch((cause: unknown) => {
         if (active) setError(cause instanceof Error ? cause.message : "表紙の状態を確認できませんでした。");
       });
@@ -263,12 +345,16 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
     setError("");
     try {
       const result = await chapterRequest<{ chapter: Chapter }>(`${base}/image`, { method: "POST" });
-      setChapter(result.chapter);
+      setChapter((current) => ({
+        ...result.chapter, poem: current?.poem?.status === "ready" ? current.poem : result.chapter.poem
+      }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "表紙を作れませんでした。");
       try {
         const latest = await chapterRequest<{ chapter: Chapter | null }>(base);
-        setChapter(latest.chapter);
+        setChapter((current) => latest.chapter && {
+          ...latest.chapter, poem: current?.poem?.status === "ready" ? current.poem : latest.chapter.poem
+        });
       } catch (refreshError) {
         setError(`${cause instanceof Error ? cause.message : "表紙を作れませんでした。"} ${refreshError instanceof Error ? refreshError.message : "状態を確認できませんでした。"}`);
       }
@@ -277,6 +363,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   function reset() {
     setVisit(null); setChapter(null); setCandidates([]); setStudentCode(""); setInput(""); setError(""); setDemo(false);
     setFood(""); setOpening(null); setStage("favorites");
+    setPoemError(""); setPoemBusy(false); setMemoryChoice(""); setMemoryText("");
   }
 
   return <div className="chapter-booth">
@@ -413,7 +500,55 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
         {chapter.temporary && <p className="feedback">仮の学生プロフィールを使った小説です。</p>}
         {chapter.fallback && <p className="feedback" role="status">Gemini生成ではなく、応答がなかったため自動作成した小説を表示しています。</p>}
         <div className="chapter-story-layout">
-          <AnimatedStory chapter={chapter}/>
+          <div>
+            <AnimatedStory chapter={chapter}/>
+            <section className="chapter-poem" aria-label="短い詩">
+              <p className="eyebrow">あなたのための言葉</p>
+              <h2>もうひとつの表現</h2>
+              {chapter.poem?.status === "ready" && <>
+                <p className="chapter-poem-text">{chapter.poem.text}</p>
+                <button className="button button-secondary chapter-poem-print" type="button" disabled={!mounted || !chapter.poem.text}
+                  onClick={() => print("poem")}>詩を印刷する</button>
+                {mounted && printTarget === "poem" && chapter.poem.text && createPortal(
+                  <div className="poem-print-root"><PoemReceipt text={chapter.poem.text}/></div>, document.body
+                )}
+              </>}
+              {(poemBusy || chapter.poem?.status === "generating") && <p role="status">詩をつくっています。</p>}
+              {(poemError || chapter.poem?.status === "failed") && !poemBusy && <>
+                <p className="feedback" role="alert">{poemError || chapter.poem?.message}</p>
+              </>}
+              {chapter.poem?.status !== "ready" && chapter.poem?.status !== "generating" && !poemBusy &&
+                <form className="chapter-memory" onSubmit={(event) => {
+                  event.preventDefault();
+                  void generatePoem(memoryText.trim() || memoryChoice);
+                }}>
+                  <p>詩にしたい思い出を一つ選ぶか、自由に書いてください。選んだ学生の個性と合わせて詩を作ります。入力しなくても進めます。</p>
+                  <fieldset>
+                    <legend>思い出を選ぶ</legend>
+                    <div className="chapter-memory-options">
+                      {memorySuggestions.map((memory) => <label key={memory} className="chapter-memory-option">
+                        <input type="radio" name="poem-memory" value={memory} checked={memoryChoice === memory}
+                          onChange={() => { setMemoryChoice(memory); setMemoryText(""); }}/>
+                        <span>{memory}</span>
+                      </label>)}
+                    </div>
+                  </fieldset>
+                  <label htmlFor="poem-memory-text">または、思い出を自由に書く（120文字以内）</label>
+                  <textarea id="poem-memory-text" rows={3} maxLength={120} value={memoryText}
+                    placeholder="例：友達と帰り道に話したこと"
+                    onChange={(event) => { setMemoryText(event.currentTarget.value); setMemoryChoice(""); }}/>
+                  <p className="chapter-memory-note">名前などの個人情報は書かないでください。思い出と学生のプロフィールはGeminiへ送信されます。思い出の入力自体は保存されませんが、保存される詩に内容が含まれることがあります。</p>
+                  <div className="chapter-memory-actions">
+                    <button className="button button-primary" type="submit" disabled={!memoryChoice && !memoryText.trim()}>
+                      思い出から詩をつくる
+                    </button>
+                    <button className="text-button" type="button" onClick={() => void generatePoem("")}>
+                      思い出を入力せずにつくる
+                    </button>
+                  </div>
+                </form>}
+            </section>
+          </div>
           <aside className="chapter-takeaway">
             <div className="chapter-takeaway-cover">
               {chapter.imageUrl ? <>
@@ -433,8 +568,8 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
               <Receipt chapter={chapter} onCoverLoad={() => setLoadedCover(chapter.imageUrl ?? "")}
                 onCoverError={() => { setLoadedCover(""); setError("表紙画像を読み込めませんでした。再読み込みしてください。"); }}/>
               <button className="button button-secondary full-width" type="button" disabled={!mounted || loadedCover !== chapter.imageUrl}
-                onClick={() => window.print()}>印刷する</button>
-              {mounted && createPortal(<div className="chapter-print-root"><Receipt chapter={chapter}/></div>, document.body)}
+                onClick={() => print("novel")}>印刷する</button>
+              {mounted && printTarget === "novel" && createPortal(<div className="chapter-print-root"><Receipt chapter={chapter}/></div>, document.body)}
             </>}
           </aside>
         </div>

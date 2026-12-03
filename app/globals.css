@@ -94,6 +94,21 @@
 .chapter-candidate p { color: var(--muted); font-size: .87rem; }
 .chapter-story-layout { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(270px, .9fr); align-items: start; gap: 28px; }
 .chapter-reading { margin: 0; min-width: 0; }
+.chapter-poem { margin-top: 30px; padding: 26px; border: 1px solid var(--line-purple); border-radius: 13px; background: var(--surface); }
+.chapter-poem h2 { margin: 8px 0 18px; font-size: 1.2rem; }
+.chapter-poem-text { white-space: pre-wrap; font-family: var(--serif); line-height: 2; overflow-wrap: anywhere; }
+.chapter-poem-print { margin-top: 20px; }
+.chapter-memory { display: grid; gap: 16px; }
+.chapter-memory > p { line-height: 1.7; }
+.chapter-memory fieldset { border: 0; padding: 0; min-width: 0; }
+.chapter-memory legend, .chapter-memory > label { margin-bottom: 8px; font-weight: 700; }
+.chapter-memory-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.chapter-memory-option { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line-purple); border-radius: 999px; padding: 7px 12px; background: white; cursor: pointer; }
+.chapter-memory-option:has(input:checked) { border-color: var(--purple); background: var(--lilac); }
+.chapter-memory-option input { accent-color: var(--purple); }
+.chapter-memory textarea { width: 100%; padding: 12px; border: 1px solid var(--line-purple); border-radius: 8px; font: inherit; resize: vertical; }
+.chapter-memory .chapter-memory-note { color: var(--muted); font-size: .85rem; }
+.chapter-memory-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
 .chapter-takeaway { display: grid; gap: 16px; padding: 26px; border-radius: 13px; background: var(--lilac); }
 .chapter-takeaway-cover { display: grid; place-items: center; overflow: hidden; aspect-ratio: 1.18 / 1; border-radius: 8px; color: white; background: linear-gradient(145deg, #332c3d, #77706c); }
 .chapter-takeaway-cover img { width: 100%; height: 100%; object-fit: cover; filter: grayscale(1); }
@@ -130,16 +145,17 @@
 .chapter-receipt h3 { margin: 5mm 0; text-align: center; font-size: 13pt; line-height: 1.4; overflow-wrap: anywhere; }
 .chapter-receipt-story { font-size: 10pt; line-height: 1.8; overflow-wrap: anywhere; }
 .chapter-receipt-story p + p { margin-top: 3mm; }
+.poem-receipt-text { white-space: pre-wrap; }
 .student-visit-message { margin-top: 1.5em; overflow-wrap: anywhere; }
 .chapter-receipt .student-visit-message { font-size: 10pt; line-height: 1.8; }
 .book-receipt img { max-height: 44mm; object-fit: contain; }
 .book-receipt-author { margin: -2mm 0 4mm; text-align: center; font-size: 10pt; overflow-wrap: anywhere; }
-.chapter-print-root, .book-print-root { display: none; }
+.chapter-print-root, .book-print-root, .poem-print-root { display: none; }
 
 @page { size: auto; margin: 0; }
 @media print {
-  body > :not(.chapter-print-root):not(.book-print-root) { display: none !important; }
-  .chapter-print-root, .book-print-root { display: block; }
+  body > :not(.chapter-print-root):not(.book-print-root):not(.poem-print-root) { display: none !important; }
+  .chapter-print-root, .book-print-root, .poem-print-root { display: block; }
   .chapter-receipt { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
 @font-face {
