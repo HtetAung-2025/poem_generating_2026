@@ -179,6 +179,99 @@ test("second chapter enforces 140–200 characters, excluding whitespace, and re
   await assert.rejects(() => generateGeminiStory(second), /title is invalid/);
 });
 
+test("the second-chapter opening uses only the favorite food and returns 起承 paragraphs", async (t) => {
+  const sections = {
+    ki: "僕は、食堂を閉める前にカレーライスの味が変わったことに気づいた。",
+    sho: "作り直しても記憶の味にならず、店を継ぐか迷って手が止まった。返事の期限も迫っていた。"
+  };
+  mockGemini(t, { title: "変わった味", sections }, (_url, request) => {
+    assert.deepEqual(request.generationConfig.responseSchema.properties.sections.required, ["ki", "sho"]);
+    const prompt = request.contents[0].parts[0].text;
+    assert.match(prompt, /好きな食べ物: 「カレーライス」/u);
+    assert.doesNotMatch(prompt, /飲み物|果物|Student choices/u);
+    assert.match(prompt, /本文と題名に「主人公」という言葉を使わない/u);
+    assert.doesNotMatch(prompt, /use the Japanese fiction name "主人公"/u);
+  });
+  const result = await generateGeminiStory({
+    apiKey: "test-key", stage: "second-opening", favorites: { food: "カレーライス" }
+  });
+  assert.equal(result.title, "変わった味");
+  assert.deepEqual(result.text.split("\n\n"), Object.values(sections));
+  assert.ok(result.text.includes("カレーライス"));
+  assert.ok(countCharacters(result.text) >= 70 && countCharacters(result.text) <= 120);
+});
+
+test("the completed second chapter preserves the displayed opening and adds student-led 転結", async (t) => {
+  const opening = [
+    "母の教えたオムライスは、いつも卵が焦げて硬かった。僕はそれを残すのが申し訳なくて、黙々と皿を空にした。",
+    "今日、独り暮らしの部屋で同じものを作ると、やはり卵は茶色く縮んだ。僕はナイフを置き、台所に立ち尽くした。"
+  ];
+  const sections = {
+    ki: opening[0], sho: opening[1],
+    ten: "三浦は皿を覗き、「少し焦げた匂い、好きだな」と笑った。",
+    ketsu: "僕は卵をひと口食べ、母に写真を送った。「今度、一緒に作ろう」"
+  };
+  mockGemini(t, { title: "二人の味", sections }, (_url, request) => {
+    const prompt = request.contents[0].parts[0].text;
+    assert.match(prompt, /Saved opening:[\s\S]*母の教えたオムライス/u);
+    assert.match(prompt, /ki と sho は Saved opening の二段落そのもの/u);
+    assert.match(prompt, /好きな食べ物: 「オムライス」/u);
+    assert.match(prompt, /選ばれた学生: 三浦灯/u);
+    assert.match(prompt, /思考・行動パターン: 分析型/u);
+    assert.match(prompt, /持ち味: 洞察/u);
+    assert.match(prompt, /一人称なら、語り手の「僕」「私」などを最後まで変えず/u);
+    assert.match(prompt, /学生の具体的な行動や会話/u);
+    assert.match(prompt, /番号を物語に書かず/u);
+    assert.doesNotMatch(prompt, /use the Japanese fiction name "主人公"/u);
+  });
+  const result = await generateGeminiStory({
+    apiKey: "test-key", stage: "second", opening: opening.join("\n\n"), favorites: { food: "オムライス" },
+    student: { name: "三浦灯", selections: { motivation: "inquiry", interest: "technology", action: "analytical", quality: "insight" } }
+  });
+  assert.equal(result.text.split("\n\n").slice(0, 2).join("\n\n"), opening.join("\n\n"));
+  assert.ok(countCharacters(result.text) >= 140 && countCharacters(result.text) <= 200);
+  assert.doesNotMatch(result.text, /主人公/u);
+});
+
+test("second-chapter generation retries newly written protagonist labels without changing a previous opening", async (t) => {
+  const opening = ["主人公はカレーライスを作り、店の入口に看板を置いた。", "しかし客が来ず、味を変えるべきか迷った。閉店まで残り一時間だった。"];
+  const valid = {
+    title: "店の一皿",
+    sections: {
+      ki: opening[0], sho: opening[1],
+      ten: "学生は看板の裏を見て、料理の名前が見えないと教えた。二人は表を向け直した。",
+      ketsu: "やがて客が入ってきた。温めた皿を並べ、今日の味をそのまま出すことにした。客は一口食べ、もう一皿を頼んだ。"
+    }
+  };
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    const result = calls === 1
+      ? { ...valid, sections: { ...valid.sections, ten: `主人公は待った。${valid.sections.ten}` } }
+      : valid;
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(result) }] } }] });
+  });
+  const result = await generateGeminiStory({
+    apiKey: "test-key", stage: "second", opening: opening.join("\n\n"), favorites: { food: "カレーライス" }
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.text, Object.values(valid.sections).join("\n\n"));
+});
+
+test("second-chapter opening rejects the protagonist label after retrying", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+      title: "一皿", sections: { ki: `主人公はオムライスを作った。${"あ".repeat(35)}`, sho: "い".repeat(35) }
+    }) }] } }] });
+  });
+  await assert.rejects(() => generateGeminiStory({
+    apiKey: "test-key", stage: "second-opening", favorites: { food: "オムライス" }
+  }), /prohibited protagonist label/u);
+  assert.equal(calls, 2);
+});
+
 test("second chapter retries both short and long stories once, then reports an error if still invalid", async (t) => {
   const second = { apiKey: "test-key", stage: "second", genre: "幻想文学" };
   const sectionsWithLength = (length) => ({
@@ -225,6 +318,52 @@ test("second chapter retries a transient Gemini gateway response once", async (t
   });
   const result = await generateGeminiStory(second);
   assert.equal(countCharacters(result.text), 160);
+  assert.equal(calls, 2);
+});
+
+test("second-chapter opening retries a Gemini 504 response", async (t) => {
+  const opening = {
+    title: "名前のない注文",
+    sections: {
+      ki: "僕はオムライスを食堂で作り、閉店前に食べる人を待っていた。いつもより手際よく皿を並べた。",
+      sho: "その日は注文票に知らない名前があり、僕は届け先を探して店を出た。行き先は昔の調理室だった。"
+    }
+  };
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    if (calls === 1) return new Response(null, { status: 504 });
+    return Response.json({ candidates: [{ content: { parts: [
+      { text: JSON.stringify(opening) }
+    ] } }] });
+  });
+  const result = await generateGeminiStory({
+    apiKey: "test-key", stage: "second-opening", favorites: { food: "オムライス" }
+  });
+  assert.equal(result.title, opening.title);
+  assert.equal(calls, 2);
+});
+
+test("second-chapter opening retries a transient connection timeout", async (t) => {
+  const opening = {
+    title: "名前のない注文",
+    sections: {
+      ki: "僕はオムライスを食堂で作り、閉店前に食べる人を待っていた。いつもより手際よく皿を並べた。",
+      sho: "その日は注文票に知らない名前があり、僕は届け先を探して店を出た。行き先は昔の調理室だった。"
+    }
+  };
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    if (calls === 1) throw new DOMException("timeout", "TimeoutError");
+    return Response.json({ candidates: [{ content: { parts: [
+      { text: JSON.stringify(opening) }
+    ] } }] });
+  });
+  const result = await generateGeminiStory({
+    apiKey: "test-key", stage: "second-opening", favorites: { food: "オムライス" }
+  });
+  assert.equal(result.title, opening.title);
   assert.equal(calls, 2);
 });
 

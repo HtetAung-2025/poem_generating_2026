@@ -11,14 +11,10 @@ import { Bookshelf } from "./bookshelf";
 
 type Candidate = {
   studentCode: string; studentName: string; selections: Record<string, string>;
-  temporary: boolean; reason: string; synopsis: string;
+  temporary: boolean; reason: string; profileIntroduction: string;
 };
-type Favorites = { food: string; drink: string; fruit: string };
-const favoriteFields = [
-  { key: "food", label: "好きな食べ物", placeholder: "例：カレーライス", suggestions: ["カレーライス", "寿司", "ラーメン"] },
-  { key: "drink", label: "好きな飲み物", placeholder: "例：コーヒー", suggestions: ["コーヒー", "紅茶", "緑茶"] },
-  { key: "fruit", label: "好きな果物", placeholder: "例：いちご", suggestions: ["いちご", "りんご", "みかん"] },
-] as const;
+type Opening = { title: string; sections: string[] };
+const foodSuggestions = ["カレーライス", "寿司", "ラーメン"];
 type Chapter = {
   studentCode: string; studentName: string; temporary: boolean; fallback?: boolean; title: string; sections: string[];
   imageStatus: "pending" | "rendering" | "ready" | "failed"; imageMessage: string | null;
@@ -154,7 +150,8 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [studentCode, setStudentCode] = useState("");
   const [demo, setDemo] = useState(false);
-  const [favorites, setFavorites] = useState<Favorites>({ food: "", drink: "", fruit: "" });
+  const [food, setFood] = useState("");
+  const [opening, setOpening] = useState<Opening | null>(null);
   const [stage, setStage] = useState<"favorites" | "students">("favorites");
   const [chapter, setChapter] = useState<Chapter | null>(null);
   const [busy, setBusy] = useState(Boolean(incomingCode));
@@ -213,13 +210,39 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       setError(cause instanceof Error ? cause.message : "推薦を取得できませんでした。");
     } finally { setBusy(false); }
   }
+  async function generateOpening() {
+    setCandidates([]);
+    setStudentCode("");
+    setOpening(null);
+    setError("");
+    setBusy(true);
+    try {
+      const result = await chapterRequest<{ opening: Opening }>(base, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stage: "opening", food })
+      });
+      setOpening(result.opening);
+      setStage("students");
+      try {
+        const recommendations = await chapterRequest<{ candidates: Candidate[] }>(
+          `${base}?recommend=1${demo ? "&demo=1" : ""}`
+        );
+        setCandidates(recommendations.candidates);
+        setStudentCode(recommendations.candidates[0]?.studentCode ?? "");
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "推薦を取得できませんでした。");
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "導入を生成できませんでした。");
+    } finally { setBusy(false); }
+  }
   async function create() {
     setBusy(true);
     setError("");
     try {
       const result = await chapterRequest<{ chapter: Chapter }>(base, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ studentCode, demo, favorites })
+        body: JSON.stringify({ stage: "complete", studentCode, demo, food, opening })
       });
       setChapter(result.chapter);
     } catch (cause) {
@@ -244,7 +267,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   }
   function reset() {
     setVisit(null); setChapter(null); setCandidates([]); setStudentCode(""); setInput(""); setError(""); setDemo(false);
-    setFavorites({ food: "", drink: "", fruit: "" }); setStage("favorites");
+    setFood(""); setOpening(null); setStage("favorites");
   }
 
   return <div className="chapter-booth">
@@ -262,7 +285,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       <div>
         <section className="chapter-step chapter-scan-card">
           <span className="chapter-step-number">01</span>
-          <h2>受付のIDを読み取る</h2>
+          <h2>来場者のIDを読み取る</h2>
           <p>受付でもらったQRコードをかざしてください。<br/>あなたのIDと、選んだ言葉を読み込みます。</p>
           {camera ? <CameraScanner onRead={(text) => void load(text)} onClose={() => setCamera(false)}/> :
             <button className="button button-primary full-width" type="button" disabled={busy} onClick={() => setCamera(true)}>QRコードを読み取る　→</button>}
@@ -274,7 +297,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
           </form>
         </section>
         <p className="chapter-reception-link">まだIDをつくっていませんか？<br/><a href={receptionHref}>受付・来場者ページでIDをつくる　↗</a></p>
-        <p className="chapter-flow-note">IDをひらく　→　好きなものを答える　→　学生と出会う</p>
+        <p className="chapter-flow-note">IDをひらく　→　好きな食べ物から起承を生成　→　学生との出会いで完成</p>
       </div>
     </div> : <>
       <section className="chapter-id">
@@ -285,7 +308,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       </section>
       {!chapter ? <>
         <nav className="chapter-progress" aria-label="小説をつくる手順">
-          <button type="button" className={stage === "favorites" ? "is-current" : ""} onClick={() => setStage("favorites")}>01　好きなものを答える</button>
+          <button type="button" className={stage === "favorites" ? "is-current" : ""} onClick={() => setStage("favorites")}>01　好きな食べ物を入力</button>
           <button type="button" className={stage === "students" ? "is-current" : ""} disabled={!candidates.length}
             onClick={() => setStage("students")}>02　学生と出会う</button>
           <span>03　小説を持ち帰る</span>
@@ -294,30 +317,43 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
           <header className="chapter-section-heading">
             <p className="eyebrow">第二章 <span>/</span> あなたを知る</p>
             <h2>あなたの「好き」を、<br/>物語のきっかけに。</h2>
-            <p>IDに、もう少しだけあなたらしさを。好きなものを教えてください。</p>
+            <p>好きな食べ物を一つ教えてください。その言葉から、Geminiが物語の起承を書きます。</p>
           </header>
-          <form onSubmit={(event) => { event.preventDefault(); void recommend(); }}>
+          <form onSubmit={(event) => { event.preventDefault(); void generateOpening(); }}>
             <div className="chapter-preference-fields">
-              {favoriteFields.map(({ key, label, placeholder, suggestions }, index) => <div className="chapter-preference-field" key={key}>
-                <span className="chapter-step-number">{String(index + 1).padStart(2, "0")}</span>
-                <label htmlFor={`chapter-favorite-${key}`}><strong>{label}</strong></label>
-                <input id={`chapter-favorite-${key}`} value={favorites[key]} maxLength={40} autoComplete="off" placeholder={placeholder}
-                  onChange={(event) => setFavorites((current) => ({ ...current, [key]: event.currentTarget.value }))}/>
-                <div className="chapter-preference-options" role="group" aria-label={`${label}の候補`}>
-                  {suggestions.map((suggestion) => <button className="chapter-preference-option" type="button" key={suggestion}
-                    aria-pressed={favorites[key] === suggestion}
-                    onClick={() => setFavorites((current) => ({ ...current, [key]: suggestion }))}>{suggestion}</button>)}
+              <div className="chapter-preference-field">
+                <span className="chapter-step-number">01</span>
+                <label htmlFor="chapter-favorite-food"><strong>好きな食べ物</strong></label>
+                <input id="chapter-favorite-food" value={food} maxLength={40} autoComplete="off"
+                  placeholder="例：カレーライス"
+                  onChange={(event) => {
+                    setFood(event.currentTarget.value);
+                    setOpening(null);
+                    setCandidates([]);
+                    setStudentCode("");
+                    setStage("favorites");
+                  }}/>
+                <div className="chapter-preference-options" role="group" aria-label="好きな食べ物の候補">
+                  {foodSuggestions.map((suggestion) => <button className="chapter-preference-option" type="button" key={suggestion}
+                    aria-pressed={food === suggestion}
+                    onClick={() => {
+                      setFood(suggestion);
+                      setOpening(null);
+                      setCandidates([]);
+                      setStudentCode("");
+                      setStage("favorites");
+                    }}>{suggestion}</button>)}
                 </div>
-              </div>)}
+              </div>
             </div>
-            <p className="chapter-preference-note">この答えが、小説の中に登場するかもしれません。</p>
+            <p className="chapter-preference-note">入力した食べ物が物語の出来事を動かすきっかけになります。</p>
             <label className="chapter-demo-toggle"><input type="checkbox" checked={demo} disabled={busy} onChange={(event) => {
               setDemo(event.currentTarget.checked); setCandidates([]); setStudentCode(""); setError("");
             }}/> デモモード：仮の学生プロフィールを推薦に含める</label>
             <div className="chapter-step-actions">
               <button className="text-button" type="button" onClick={reset}>← IDを読み込み直す</button>
-              <button className="button button-primary" type="submit" disabled={busy}>
-                {busy ? "学生を探しています" : "学生との出会いへ　→"}
+              <button className="button button-primary" type="submit" disabled={busy || !food.trim()}>
+                {busy ? "Geminiが導入を書いています" : "導入を読んで学生と出会う　→"}
               </button>
             </div>
           </form>
@@ -325,15 +361,18 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
           <header className="chapter-section-heading">
             <p className="eyebrow">第二章 <span>/</span> 学生と出会う</p>
             <h2>誰かの個性と、<br/>あなたの物語が出会う。</h2>
-            <p>あなたの原動力と興味・関心を手がかりに、思考・行動パターンと持ち味が異なる学生を3人ご紹介します。</p>
+            <p>まず、好きな食べ物からGeminiが書いた起承を読み、学生のプロフィール紹介を見て一人選んでください。</p>
           </header>
           <section className="chapter-preview">
-            <div><p>物語のプレビュー</p><h3>出会いから生まれる物語</h3><span>ジャンルを決めず、人物の選択から物語をつくります。</span></div>
-            <p>{candidates.find((candidate) => candidate.studentCode === studentCode)?.synopsis ?? candidates[0]?.synopsis}</p>
+            <div className="chapter-preview-heading"><p>Geminiが書いた起承</p><h3>{opening?.title}</h3>
+              <span>好きな食べ物「{food}」から生まれた物語の導入</span></div>
+            <div className="chapter-preview-story">
+              {opening?.sections.map((section, index) => <p key={index}>{section}</p>)}
+            </div>
           </section>
           <h2 className="chapter-list-heading">おすすめ学生</h2>
-          <p className="chapter-section-caption">それぞれの持ち味から、気になる1人を。</p>
-          <div className="chapter-candidates">{candidates.map((candidate, index) =>
+          <p className="chapter-section-caption">思考行動パターンと持ち味など、プロフィールをもとに紹介します。</p>
+          {candidates.length ? <div className="chapter-candidates">{candidates.map((candidate, index) =>
             <label key={candidate.studentCode} className="chapter-candidate">
               <span className="chapter-candidate-meta">学生 {String(index + 1).padStart(2, "0")}
                 <span>{studentCode === candidate.studentCode ? "● 選択中" : "○ 選ぶ"}</span></span>
@@ -342,11 +381,19 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
               <strong>{studentChoice("motivation", candidate.selections.motivation)}から、
                 {studentChoice("interest", candidate.selections.interest)}へ。</strong>
               <p>{studentChoice("action", candidate.selections.action)} / {studentChoice("quality", candidate.selections.quality)}</p>
+              <p>{candidate.profileIntroduction}</p>
               <p>{candidate.reason}　{candidate.studentName}（{candidate.studentCode}）{candidate.temporary && "［仮データ］"}</p>
             </label>)}</div>
+            : busy ? <p role="status">学生のプロフィールを照合しています。</p>
+            : <div className="chapter-step-actions">
+              <p>おすすめ学生を読み込めませんでした。</p>
+              <button className="button button-secondary" type="button" disabled={busy} onClick={() => void recommend()}>
+                {busy ? "学生を探しています" : "学生をもう一度探す"}
+              </button>
+            </div>}
           <div className="chapter-step-actions">
-            <button className="text-button" type="button" onClick={() => setStage("favorites")}>← 好きなものを編集する</button>
-            <button className="button button-primary" type="button" disabled={!studentCode || busy}
+            <button className="text-button" type="button" onClick={() => setStage("favorites")}>← 好きな食べ物を編集する</button>
+            <button className="button button-primary" type="button" disabled={!studentCode || !opening || busy}
               onClick={() => void create()}>{busy ? "小説をつくっています" : "この学生と小説を作り始める　→"}</button>
           </div>
         </section>}

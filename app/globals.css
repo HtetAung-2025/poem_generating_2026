@@ -60,6 +60,7 @@
 .chapter-section-heading h2 { margin: 17px 0 12px; font-size: clamp(2.1rem, 4vw, 3rem); }
 .chapter-preference-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
 .chapter-preference-field { display: grid; gap: 13px; padding: 24px; border: 1px solid var(--line-purple); border-radius: 11px; background: var(--surface); }
+.chapter-preference-field:only-child { grid-column: 1 / -1; }
 .chapter-preference-field strong { font-size: 1.05rem; }
 .chapter-preference-options { display: flex; flex-wrap: wrap; gap: 7px; }
 .chapter-preference-option {
@@ -75,10 +76,10 @@
 .chapter-step-actions .button { min-width: 285px; justify-content: flex-start; min-height: 56px; }
 .chapter-preview { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; align-items: center; margin: 0 0 42px; padding: 32px; border-radius: 14px; background: #efeddf; }
 .chapter-preview > div { display: grid; gap: 14px; }
-.chapter-preview > div > p { color: var(--muted); font-size: .78rem; font-weight: 700; }
+.chapter-preview-heading > p { color: var(--muted); font-size: .78rem; font-weight: 700; }
 .chapter-preview h3 { font-family: var(--serif); font-size: 1.85rem; font-weight: 400; }
 .chapter-preview > div > span { color: var(--muted); font-size: .9rem; }
-.chapter-preview > p { padding-left: 30px; border-left: 1px solid #d5cfbe; font-size: 1.02rem; line-height: 1.9; }
+.chapter-preview-story { display: grid; gap: 12px; padding-left: 30px; border-left: 1px solid #d5cfbe; font-size: 1.02rem; line-height: 1.9; }
 .chapter-list-heading { margin-bottom: 2px; font-size: 1.55rem; }
 .chapter-section-caption { margin: 5px 0 22px; }
 .chapter-candidates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
@@ -1049,7 +1050,7 @@ button.book-spine-face:focus-visible { outline-offset: -4px; }
   .chapter-step-actions .button { min-width: 0; width: 100%; }
   .chapter-preview { grid-template-columns: minmax(0, 1fr); gap: 14px; margin-bottom: 28px; padding: 20px; }
   .chapter-preview h3 { font-size: 1.5rem; }
-  .chapter-preview > p { padding: 13px 0 0; border-top: 1px solid #d5cfbe; border-left: 0; font-size: .95rem; }
+  .chapter-preview-story { padding: 13px 0 0; border-top: 1px solid #d5cfbe; border-left: 0; font-size: .95rem; }
   .chapter-candidates { gap: 10px; }
   .chapter-candidate { gap: 11px; padding: 16px; }
   .chapter-takeaway { grid-template-columns: minmax(0, 1fr); padding: 20px; }

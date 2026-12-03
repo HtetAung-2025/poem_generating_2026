@@ -14,6 +14,8 @@ For the 2026-11-24 live and code-verified working-status audit, see [docs/curren
 
 You can also open Terminal in the extracted folder and run `bash Start.command`. Use **受付・来場者** to create an ID and **第二章** to make a receipt-style novel.
 
+Next.js uses `.next-native` for generated build files; Vinext uses `.next`. This keeps their incompatible generated route types separate when switching between `npm run build` and `npm run build:cloudflare`.
+
 This copy starts with an empty local bookshelf. Novels and generated illustrations are stored on this Mac under `.wrangler/state` in the project folder. Keep that directory to retain them across restarts. The server listens on this Mac and lets you try the full novel flow in one browser. A phone needs a shared HTTPS deployment to use its own camera and reach the same app.
 
 ## Deploy the website to Vercel

@@ -38,7 +38,9 @@ test("recommendations match visitor traits, diversify students, and do not assig
     assert.equal(candidate.story.sections.length, 4);
     const length = [...candidate.story.sections.join("\n\n").replace(/\s/gu, "")].length;
     assert.ok(length >= 140 && length <= 200);
-    assert.ok(candidate.reason && candidate.synopsis && candidate.story.title);
+    assert.ok(candidate.reason && candidate.profileIntroduction && candidate.story.title);
+    assert.match(candidate.profileIntroduction, /原動力に/u);
+    assert.match(candidate.profileIntroduction, /持ち味として生かす学生です/u);
     assert.match(candidate.story.sections.join(""), /文化祭|作者|展示/u);
     assert.doesNotMatch(candidate.story.sections.join(""), /光|山|海|夜|星|風/u);
   }
@@ -141,7 +143,7 @@ const fillSection = (text, length) => text + "あ".repeat(length - [...text].len
 const geminiResponse = {
   title: "窓辺の手紙",
   sections: {
-    ki: fillSection("主人公は古い手紙を拾った。", 35),
+    ki: fillSection("僕は古い手紙を拾った。", 35),
     sho: fillSection("隣の人が文字をたどった。", 35),
     ten: fillSection("それは自分への約束だった。", 35),
     ketsu: fillSection("二人は窓を開けた。", 35),
@@ -229,24 +231,46 @@ test("chapter creation keeps the existing novel and subsequent reads restore the
   const current = { ...row };
   globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
   t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
+  const opening = {
+    title: "カレーの記憶",
+    sections: [
+      "僕は、食堂を閉める前にカレーライスの味が変わったことに気づいた。",
+      "作り直しても記憶の味にならず、店を継ぐか迷って手が止まった。返事の期限も迫っていた。"
+    ]
+  };
+  const completed = {
+    title: "二人の味",
+    sections: {
+      ki: opening.sections[0], sho: opening.sections[1],
+      ten: geminiResponse.sections.ten, ketsu: geminiResponse.sections.ketsu
+    }
+  };
   let generationCalls = 0;
   t.mock.method(globalThis, "fetch", async (url, init = {}) => {
     const parsed = new URL(url);
     if (parsed.hostname === "generativelanguage.googleapis.com") {
       generationCalls++;
       const request = JSON.parse(init.body);
+      const requiredSections = request.generationConfig.responseSchema.properties.sections.required;
       const prompt = request.contents[0].parts[0].text;
+      if (requiredSections.length === 2) {
+        assert.match(prompt, /好きな食べ物: 「カレーライス」/u);
+        assert.doesNotMatch(prompt, /飲み物|果物/u);
+        return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+          title: opening.title,
+          sections: { ki: opening.sections[0], sho: opening.sections[1] }
+        }) }] } }] });
+      }
+      assert.deepEqual(requiredSections, ["ki", "sho", "ten", "ketsu"]);
       assert.match(prompt, /Student choices:/u);
       assert.match(prompt, /持ち味:/u);
-      assert.match(prompt, /食べ物「カレーライス」/u);
-      assert.match(prompt, /飲み物「コーヒー」/u);
-      assert.match(prompt, /果物「いちご」/u);
-      assert.match(prompt, /ジャンルを分類せず/u);
-      assert.doesNotMatch(prompt, /Genre:/u);
+      assert.match(prompt, /好きな食べ物: 「カレーライス」/u);
+      assert.match(prompt, /Saved opening:[\s\S]*カレーライス/u);
+      assert.doesNotMatch(prompt, /飲み物|果物|Genre:/u);
       assert.ok(!prompt.includes(row.visitor_name));
       assert.ok(!prompt.includes(code));
       assert.ok(!prompt.includes(profiles[0].name));
-      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(geminiResponse) }] } }] });
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(completed) }] } }] });
     }
     if (parsed.pathname === "/rest/v1/students") return Response.json(profiles.map((data) => ({ data })));
     assert.equal(parsed.pathname, "/rest/v1/visits");
@@ -257,31 +281,63 @@ test("chapter creation keeps the existing novel and subsequent reads restore the
     }
     return Response.json([current]);
   });
+  const invalidFood = await createSecondChapter(new Request("https://app.invalid", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ stage: "opening", food: "好".repeat(41) })
+  }), code);
+  assert.equal(invalidFood.status, 400);
+  const openingResponse = await createSecondChapter(new Request("https://app.invalid", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ stage: "opening", food: "カレーライス" })
+  }), code);
+  assert.deepEqual((await openingResponse.json()).opening, opening);
   const recommendation = await readSecondChapter(new Request(`https://app.invalid/?recommend=1`), code);
   const candidates = (await recommendation.json()).candidates;
   assert.equal(candidates.length, 3);
-  const invalidFavorites = await createSecondChapter(new Request("https://app.invalid", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ studentCode: candidates[0].studentCode, favorites: { food: "好".repeat(41) } })
-  }), code);
-  assert.equal(invalidFavorites.status, 400);
+  assert.ok(candidates.every(({ profileIntroduction }) => /思考|持ち味/u.test(profileIntroduction)));
   const create = () => createSecondChapter(new Request("https://app.invalid", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      studentCode: candidates[0].studentCode,
-      favorites: { food: "カレーライス", drink: "コーヒー", fruit: "いちご" }
+      stage: "complete", studentCode: candidates[0].studentCode, food: "カレーライス", opening
     })
   }), code);
   const first = await (await create()).json();
   assert.equal(Object.hasOwn(first.chapter, "genreId"), false);
-  assert.equal(first.chapter.title, geminiResponse.title);
-  assert.deepEqual(first.chapter.sections, Object.values(geminiResponse.sections));
+  assert.equal(first.chapter.title, completed.title);
+  assert.deepEqual(first.chapter.sections, Object.values(completed.sections));
   assert.equal(current.final_story, row.final_story);
   assert.ok(JSON.parse(current.second_chapter).completedAt > 0);
   const read = await (await readSecondChapter(new Request("https://app.invalid"), code)).json();
   assert.deepEqual(read.chapter, first.chapter);
   assert.deepEqual((await (await create()).json()).chapter, first.chapter);
-  assert.equal(generationCalls, 1);
+  assert.equal(generationCalls, 2);
+});
+
+test("a failed Gemini opening releases its reservation without saving an invented start", async (t) => {
+  const current = { ...row };
+  let geminiCalls = 0;
+  globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
+  t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
+  t.mock.method(console, "error", () => {});
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") {
+      geminiCalls++;
+      return new Response(null, { status: 502 });
+    }
+    if (init.method === "PATCH") {
+      Object.assign(current, JSON.parse(init.body));
+      return Response.json([{ id: current.id }]);
+    }
+    return Response.json([current]);
+  });
+  const response = await createSecondChapter(new Request("https://app.invalid", {
+    method: "POST", body: JSON.stringify({ stage: "opening", food: "カレーライス" })
+  }), code);
+  assert.equal(response.status, 502);
+  assert.match((await response.json()).error, /導入を生成できません/u);
+  assert.equal(geminiCalls, 3);
+  assert.equal(current.second_chapter, null);
 });
 
 test("missing chapter migration returns a useful error before reading or writing a chapter", async (t) => {
@@ -357,9 +413,13 @@ test("Gemini failures release the reservation without saving a template", async 
   assert.equal(current.final_story, row.final_story);
 });
 
-test("Gemini server failures save an explicitly marked 140-200-character fallback", async (t) => {
+test("Gemini server failures release the reservation without saving an unrelated ending", async (t) => {
   const current = { ...row };
   let geminiCalls = 0;
+  const opening = [
+    "主人公は、食堂を閉める前にカレーライスの味が変わったことに気づいた。",
+    "作り直しても記憶の味にならず、店を継ぐか迷う主人公の手が止まった。返事の期限も迫っていた。"
+  ];
   globalThis.__chapterTestEnv.GEMINI_API_KEY = "test-only-key";
   t.after(() => { delete globalThis.__chapterTestEnv.GEMINI_API_KEY; });
   t.mock.method(console, "error", () => {});
@@ -367,7 +427,14 @@ test("Gemini server failures save an explicitly marked 140-200-character fallbac
     const parsed = new URL(url);
     if (parsed.hostname === "generativelanguage.googleapis.com") {
       geminiCalls++;
-      return new Response(null, { status: 502 });
+      if (geminiCalls <= 3) return new Response(null, { status: 502 });
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+        title: "カレーの記憶",
+        sections: {
+          ki: opening[0], sho: opening[1],
+          ten: geminiResponse.sections.ten, ketsu: geminiResponse.sections.ketsu
+        }
+      }) }] } }] });
     }
     if (parsed.pathname === "/rest/v1/students") return Response.json(profiles.map((data) => ({ data })));
     if (init.method === "PATCH") {
@@ -376,17 +443,21 @@ test("Gemini server failures save an explicitly marked 140-200-character fallbac
     }
     return Response.json([current]);
   });
-  const request = new Request("https://app.invalid", {
-    method: "POST", body: JSON.stringify({ studentCode: "K01" })
+  const request = () => new Request("https://app.invalid", {
+    method: "POST", body: JSON.stringify({
+      stage: "complete", studentCode: "K01", food: "カレーライス",
+      opening: { title: "カレーの記憶", sections: opening }
+    })
   });
-  const response = await createSecondChapter(request, code);
-  assert.equal(response.status, 200);
-  const result = await response.json();
-  assert.equal(result.chapter.fallback, true);
+  const response = await createSecondChapter(request(), code);
+  assert.equal(response.status, 502);
+  assert.match((await response.json()).error, /もう一度お試しください/u);
   assert.equal(geminiCalls, 3);
-  const length = [...result.chapter.sections.join("").replace(/\s/gu, "")].length;
-  assert.ok(length >= 140 && length <= 200);
-  assert.equal(JSON.parse(current.second_chapter).fallback, true);
+  assert.equal(current.second_chapter, null);
+  const retry = await createSecondChapter(request(), code);
+  assert.equal(retry.status, 200);
+  assert.deepEqual((await retry.json()).chapter.sections.slice(0, 2), opening);
+  assert.equal(geminiCalls, 4);
 });
 
 test("Gemini failure logs identify known model settings without exposing other values", async (t) => {

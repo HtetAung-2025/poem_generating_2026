@@ -55,7 +55,6 @@ type SecondChapter = {
   completedAt?: number;
   illustration?: Illustration;
 };
-type ChapterFavorites = { food?: string; drink?: string; fruit?: string };
 type ChapterGeneration = { kind: "generating"; job: string; started: number };
 type ChapterState = SecondChapter | ChapterGeneration;
 
@@ -401,8 +400,8 @@ export async function readSecondChapter(request: Request, code: string) {
     if (candidates.length < 3) {
       return problem("思考・行動パターンと持ち味が異なる学生が3人未満です。デモモードを使うか、スタッフに学生情報の登録を依頼してください。", 409);
     }
-    return json({ candidates: candidates.map(({ studentCode, studentName, selections, temporary, reason, synopsis }) =>
-      ({ studentCode, studentName, selections, temporary, reason, synopsis })) });
+    return json({ candidates: candidates.map(({ studentCode, studentName, selections, temporary, reason, profileIntroduction }) =>
+      ({ studentCode, studentName, selections, temporary, reason, profileIntroduction })) });
   }
   return json({ visit: present(row), chapter: chapter ? presentChapter(row, chapter) : null });
 }
@@ -430,25 +429,97 @@ async function finishChapterGeneration(code: string, job: string, chapter: Secon
   return false;
 }
 
+async function createSecondChapterOpening(code: string, food: string) {
+  if (!env.GEMINI_API_KEY?.trim()) return problem("Gemini APIキーが設定されていません。管理者にお問い合わせください。", 503);
+  let reservation: { job: string } | null = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const row = await lookup(code);
+    if (!row) return unknownVisit();
+    if (!Object.hasOwn(row, "second_chapter")) {
+      console.error("second_chapter_schema_missing");
+      return problem("第二章のデータベース設定が必要です。管理者にマイグレーションの適用を依頼してください。", 503);
+    }
+    if (row.second_chapter) {
+      const current = JSON.parse(row.second_chapter) as ChapterState;
+      if (!isChapterGeneration(current)) return problem("この小説はすでに完成しています。", 409);
+      if (Date.now() - current.started <= CHAPTER_LEASE_MS) return problem("小説を生成中です。しばらくしてから開き直してください。", 409);
+    }
+    const job = crypto.randomUUID();
+    if (await writeSecondChapter(row, { kind: "generating", job, started: Date.now() })) {
+      reservation = { job };
+      break;
+    }
+  }
+  if (!reservation) return problem("ほかの画面で更新中です。もう一度お試しください。", 409);
+
+  let generated: { title: string; text: string };
+  try {
+    const story = await generateGeminiStory({
+      ...geminiStoryConfig(), stage: "second-opening", favorites: { food }
+    });
+    if (!story.title) throw new GeminiStoryError(502, "Gemini opening title is missing.");
+    const sections = story.text.split("\n\n");
+    if (sections.length !== 2) throw new GeminiStoryError(502, "Gemini opening must contain two paragraphs.");
+    generated = story;
+  } catch (error) {
+    if (!await finishChapterGeneration(code, reservation.job, null)) {
+      console.error("second_chapter_opening_release_failed");
+      return problem("生成状態を解除できませんでした。しばらくしてからもう一度お試しください。", 503);
+    }
+    if (!(error instanceof GeminiStoryError)) throw error;
+    const configuredModel = env.GEMINI_MODEL?.trim();
+    const model = !configuredModel ? "default" :
+      configuredModel === "gemini-3.1-flash-lite" ? "gemini-3.1-flash-lite" :
+      configuredModel === "gemini-2.5-flash" ? "gemini-2.5-flash" : "other";
+    console.error("second_chapter_opening_gemini_failed", { status: error.status, model });
+    if (error.status === 401 || error.status === 403) return problem("Gemini APIキーまたはアクセス権を確認してください。", 502);
+    if (error.status === 429) return problem("Geminiの利用上限に達しました。時間をおいて再試行してください。", 503);
+    if (error.status === 504) return problem("Geminiへの接続がタイムアウトしました。もう一度お試しください。", 504);
+    return problem("Geminiで小説の導入を生成できませんでした。もう一度お試しください。", 502);
+  }
+  if (!await finishChapterGeneration(code, reservation.job, null)) {
+    console.error("second_chapter_opening_release_failed");
+    return problem("生成状態を解除できませんでした。しばらくしてからもう一度お試しください。", 503);
+  }
+  return json({ opening: { title: generated.title, sections: generated.text.split("\n\n") } });
+}
+
 export async function createSecondChapter(request: Request, code: string) {
   const input = await request.json().catch(() => null) as {
-    studentCode?: string; demo?: boolean; favorites?: ChapterFavorites
+    stage?: string; studentCode?: string; demo?: boolean;
+    food?: string; opening?: { title?: string; sections?: string[] }
   } | null;
+  if (input?.stage === "opening") {
+    const food = typeof input.food === "string" ? input.food.trim() : "";
+    if (!food || [...food].length > 40 || /[\u0000-\u001f]/u.test(food)) {
+      return problem("好きな食べ物を40文字以内で入力してください。", 400);
+    }
+    return createSecondChapterOpening(code, food);
+  }
+  if (input?.stage !== undefined && input.stage !== "complete") {
+    return problem("小説の生成段階を確認してください。", 400);
+  }
+  if (input?.opening !== undefined && input.stage !== "complete") {
+    return problem("小説の生成段階を確認してください。", 400);
+  }
   if (typeof input?.studentCode !== "string") {
     return problem("学生を選んでください。", 400);
   }
   if (input.demo !== undefined && typeof input.demo !== "boolean") return problem("デモモードの指定を確認してください。", 400);
-  const favorites = input.favorites;
-  if (favorites !== undefined && (!favorites || typeof favorites !== "object" || Array.isArray(favorites) ||
-      ["food", "drink", "fruit"].some((key) => {
-        const value = favorites[key as keyof ChapterFavorites];
-        return value !== undefined && (typeof value !== "string" || [...value].length > 40 || /[\u0000-\u001f]/u.test(value));
-      }))) {
-    return problem("好きなものの入力は40文字以内で指定してください。", 400);
+  const food = typeof input.food === "string" ? input.food.trim() : "";
+  const opening = input.opening;
+  const openingSections = Array.isArray(opening?.sections) ? opening.sections : null;
+  if (input.stage === "complete" && (!opening || !openingSections || openingSections.length !== 2 ||
+      typeof openingSections[0] !== "string" || typeof openingSections[1] !== "string" ||
+      typeof opening.title !== "string" || !opening.title.trim() || [...opening.title].length > 24 ||
+      openingSections.some((section) => typeof section !== "string" || !section.trim() ||
+        /[\r\n]/u.test(section) || [...section].length > 120) ||
+      countCharacters(openingSections.join("\n\n")) < 70 || countCharacters(openingSections.join("\n\n")) > 120 ||
+      !food || [...food].length > 40 || /[\u0000-\u001f]/u.test(food) || !openingSections.join("").includes(food))) {
+    return problem("小説の導入と好きな食べ物を確認してください。", 400);
   }
   let reservation: {
     job: string;
-    visitorSelections: Record<string, string>;
     fallbackStory: { title: string; sections: string[] };
     student: { studentCode: string; studentName: string; selections: Record<string, string>; temporary: boolean };
   } | null = null;
@@ -478,7 +549,8 @@ export async function createSecondChapter(request: Request, code: string) {
     const job = crypto.randomUUID();
     if (await writeSecondChapter(row, { kind: "generating", job, started: Date.now() })) {
       reservation = {
-        job, visitorSelections, fallbackStory: selected.story,
+        job,
+        fallbackStory: selected.story,
         student: { ...selected, selections: selected.selections }
       };
       break;
@@ -489,7 +561,11 @@ export async function createSecondChapter(request: Request, code: string) {
   try {
     const story = await generateGeminiStory({
       ...geminiStoryConfig(), stage: "second",
-      selections: reservation.visitorSelections, student: { selections: reservation.student.selections }, favorites,
+      student: {
+        name: reservation.student.studentName, selections: reservation.student.selections
+      },
+      opening: openingSections ? openingSections.join("\n\n") : undefined,
+      favorites: food ? { food } : undefined,
     });
     if (!story.title) throw new GeminiStoryError(502, "Gemini title is missing.");
     generated = { title: story.title, text: story.text };
@@ -506,7 +582,7 @@ export async function createSecondChapter(request: Request, code: string) {
       configuredModel === "gemini-3.1-flash-lite" ? "gemini-3.1-flash-lite" :
       configuredModel === "gemini-2.5-flash" ? "gemini-2.5-flash" : "other";
     console.error("second_chapter_gemini_failed", { status: error.status, model });
-    if (error.status >= 500 && error.status <= 599) {
+    if (!openingSections && error.status >= 500 && error.status <= 599) {
       const fallbackChapter: SecondChapter = {
         genreId: null, studentCode: reservation.student.studentCode, studentName: reservation.student.studentName,
         temporary: reservation.student.temporary, fallback: true,
