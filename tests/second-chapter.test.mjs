@@ -147,10 +147,12 @@ test("staff can replace temporary PDF answers with actual student answers", asyn
   globalThis.__chapterTestEnv.STUDENT_ADMIN_PASSWORD = password;
   t.after(() => { delete globalThis.__chapterTestEnv.STUDENT_ADMIN_PASSWORD; });
   const current = temporaryStudent(students[3]);
-  let saved;
+  let saved, savedPhrase;
   t.mock.method(globalThis, "fetch", async (_url, init = {}) => {
     if (init.method === "PATCH") {
-      saved = JSON.parse(init.body).data;
+      const body = JSON.parse(init.body);
+      saved = body.data;
+      savedPhrase = body.hanakotaba;
       return Response.json([{ data: saved }]);
     }
     return Response.json([{ data: current }]);
@@ -164,6 +166,7 @@ test("staff can replace temporary PDF answers with actual student answers", asyn
   assert.equal(response.status, 200);
   assert.deepEqual(saved.selections, profiles[0].selections);
   assert.equal(saved.selectionsTemporary, false);
+  assert.equal(savedPhrase, null);
   assert.equal(saved.source, undefined);
 });
 

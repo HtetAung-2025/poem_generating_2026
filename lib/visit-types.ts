@@ -34,6 +34,7 @@ export type Visit = {
   revision: number;
   selections: Selections;
   name: string;
+  hanakotaba: string | null;
   genre: string;
   genreId: string | null;
   genreDescription: string;

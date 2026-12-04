@@ -23,6 +23,7 @@ export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visi
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [createdVisit, setCreatedVisit] = useState<Visit | null>(null);
   const requestKey = useRef("");
   const headingRef = useRef<HTMLHeadingElement>(null);
   const count = Object.keys(picks).length;
@@ -31,6 +32,7 @@ export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visi
 
   function updateName(value: string) {
     requestKey.current = "";
+    setCreatedVisit(null);
     if (remember) clearCreation();
     setFeedback("");
     setName(value);
@@ -45,6 +47,7 @@ export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visi
   function answer(option: QuizOption) {
     const nextPicks = option.result ? { ...current.picks, [question.category]: option.result } : current.picks;
     requestKey.current = "";
+    setCreatedVisit(null);
     if (remember) clearCreation();
     setFeedback("");
     if (option.next) {
@@ -57,6 +60,7 @@ export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visi
     } else {
       setPicks(nextPicks);
       setScreen("review");
+      void prepare(nextPicks);
     }
   }
 
@@ -73,23 +77,29 @@ export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visi
     }
   }
 
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || count !== categories.length || !name.trim()) return;
+  async function prepare(selections: Selections) {
+    if (busy || !name.trim()) return;
     setBusy(true);
     setFeedback("");
     try {
       if (!requestKey.current) requestKey.current = crypto.randomUUID();
-      if (remember) localStorage.setItem(pendingKey, JSON.stringify({ selections: picks, name, requestKey: requestKey.current }));
-      const { visit } = await createVisit(picks, requestKey.current, name);
-      if (remember) {
-        localStorage.setItem(visitorKey, visit.code);
-        localStorage.removeItem(pendingKey);
-      }
-      onCreate(visit);
+      if (remember) localStorage.setItem(pendingKey, JSON.stringify({ selections, name, requestKey: requestKey.current }));
+      const { visit } = await createVisit(selections, requestKey.current, name);
+      if (!visit.hanakotaba) throw new Error("花言葉を確認できませんでした。もう一度お試しください。");
+      setCreatedVisit(visit);
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : "IDをつくれませんでした。");
     } finally { setBusy(false); }
+  }
+
+  function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!createdVisit || busy) return;
+    if (remember) {
+      localStorage.setItem(visitorKey, createdVisit.code);
+      localStorage.removeItem(pendingKey);
+    }
+    onCreate(createdVisit);
   }
 
   if (screen === "opening" || screen === "name") return <>
@@ -109,6 +119,7 @@ export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visi
           <label className="sr-only" htmlFor="opening-visitor-name">お名前を記入</label>
           <input id="opening-visitor-name" type="text" autoComplete="off" maxLength={16}
             placeholder="お名前を記入" value={name} onChange={(event) => updateName(event.currentTarget.value)} required/>
+          <p>質問の回答は花言葉の作成のためGeminiに送信されます。</p>
           <button className="hero-name-next" type="submit" disabled={!name.trim()}>次へ</button>
           <button className="id-quiz-back" type="button" onClick={back}>← 戻る</button>
         </form>}
@@ -143,7 +154,7 @@ export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visi
       <div className="id-result-intro">
         <div>
           <p>花言葉</p>
-          <h1 id="builder-title" ref={headingRef} tabIndex={-1}>「{results[0].label}」と<br/>「{results[3].label}」の花</h1>
+          <h1 id="builder-title" ref={headingRef} tabIndex={-1}>{createdVisit?.hanakotaba?.replace("、", "、\n") || (busy ? "花言葉を作っています…" : "花言葉を作れませんでした")}</h1>
         </div>
         <div className="id-result-about">
           <h2>あなたは…</h2>
@@ -163,8 +174,9 @@ export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visi
         <form className="builder-form" onSubmit={submit}>
           <div className="builder-actions">
             {feedback && <p className="feedback" role="alert">{feedback}</p>}
-            <button className="button button-primary" type="submit" disabled={count !== categories.length || !name.trim() || busy}>
-              <Icon name="spark" size={18}/>{busy ? "IDのQRを発行しています" : "IDのQRを発行する"}
+            {feedback && <button className="button button-secondary" type="button" disabled={busy} onClick={() => void prepare(picks)}>花言葉をもう一度作る</button>}
+            <button className="button button-primary" type="submit" disabled={count !== categories.length || !name.trim() || busy || !createdVisit}>
+              <Icon name="spark" size={18}/>{busy ? "花言葉を作っています" : "IDのQRを発行する"}
             </button>
             <button className="id-quiz-back" type="button" disabled={busy} onClick={back}>← 回答に戻る</button>
           </div>

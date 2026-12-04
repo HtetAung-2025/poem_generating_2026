@@ -46,6 +46,12 @@ const subscribeMotion = (onChange: () => void) => {
 };
 const prefersReducedMotion = () => window.matchMedia(motionQuery).matches;
 
+class ChapterRequestError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+  }
+}
+
 export async function chapterRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { cache: "no-store", ...init });
   let data: T & { error?: string };
@@ -57,7 +63,7 @@ export async function chapterRequest<T>(path: string, init?: RequestInit): Promi
   if (!data || typeof data !== "object") {
     throw new Error(`サーバーの応答が正しくありません（HTTP ${response.status}）。`);
   }
-  if (!response.ok) throw new Error(data.error || "通信できませんでした。");
+  if (!response.ok) throw new ChapterRequestError(data.error || "通信できませんでした。", response.status);
   return data;
 }
 function StudentVisit({ chapter }: { chapter: Chapter }) {
@@ -553,7 +559,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "詩を生成できませんでした。");
-      setStage("memory");
+      setStage(cause instanceof ChapterRequestError && cause.status === 409 ? "explanation" : "memory");
     } finally { setBusy(false); }
   }
 
@@ -633,7 +639,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
         <label className="sr-only" htmlFor="poem-memory">学生時代の思い出（120文字以内）</label>
         <textarea id="poem-memory" maxLength={120} rows={3} value={memory}
           placeholder="文化祭で友達と遅くまで準備した" onChange={(event) => setMemory(event.currentTarget.value)}/>
-        <p className="poem-privacy">入力は任意です。名前などの個人情報は書かないでください。思い出とプロフィールはGeminiへ送信されます。入力自体は保存されませんが、詩に内容が含まれることがあります。完成した詩と呼び名はギャラリーに公開されます。</p>
+        <p className="poem-privacy">入力は任意です。名前などの個人情報は書かないでください。花言葉の作成には双方の回答、詩の作成には双方の花言葉と思い出がGeminiへ送信されます。思い出の入力自体は保存されませんが、詩に内容が含まれることがあります。完成した詩と呼び名はギャラリーに公開されます。</p>
         <div className="poem-question-actions"><button className="text-button" type="button" onClick={() => { setError(""); setStage("students"); }}>← 戻る</button>
           <button className="poem-next" type="submit" disabled={busy}>次へ　→</button></div>
       </form>

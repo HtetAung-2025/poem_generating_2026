@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { GeminiStoryError, generateGeminiPoemTitle, generateGeminiStory } from "../lib/gemini-story.mjs";
+import { GeminiStoryError, generateGeminiPoemTitle, generateGeminiStory, generateHanakotaba } from "../lib/gemini-story.mjs";
+
+const phrases = { visitorHanakotaba: "風を受けて歩いてゆく", studentHanakotaba: "光を見つけて笑い合う" };
+const selections = { motivation: "inquiry", interest: "story", action: "observant", quality: "insight" };
 
 function mockGemini(t, result, checkRequest = () => {}) {
   t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -33,10 +36,12 @@ test("poem generation uses an anonymized story and preserves short lines", async
     assert.doesNotMatch(prompt, /遥|三浦\s*灯/u);
     assert.match(prompt, /既存の歌詞/u);
     assert.equal(request.generationConfig.responseSchema.properties.lines.type, "ARRAY");
+    assert.ok(!("temperature" in request.generationConfig));
+    assert.ok(!("topP" in request.generationConfig));
   });
   const result = await generateGeminiStory({
     apiKey: "test-key", stage: "poem", visitorName: "遥", student: { name: "三浦 灯" },
-    draft: "遥は三浦灯と椅子を並べた。"
+    memory: "遥は三浦灯と椅子を並べた。", ...phrases
   });
   assert.equal(result.text, poem);
   assert.equal(result.title, "明日の椅子");
@@ -49,14 +54,15 @@ test("poem generation uses the supplied memory and student traits again when ret
     const prompt = JSON.parse(init.body).contents[0].parts[0].text;
     assert.match(prompt, /自転車で友達と帰った/u);
     assert.match(prompt, /思い出にある言葉や情景/u);
-    assert.match(prompt, /選ばれた学生のプロフィール: 原動力: 探究、興味・関心: 背景・成り立ち、思考・行動パターン: 慎重、持ち味: 柔軟/u);
+    assert.match(prompt, /来場者の花言葉: 風を受けて歩いてゆく/u);
+    assert.match(prompt, /学生の花言葉: 光を見つけて笑い合う/u);
     assert.doesNotMatch(prompt, /三浦\s*灯/u);
     const lines = calls === 1 ? ["帰り道を歩いた。"] : ["自転車を押して", "友達と帰った", "同じ道をゆく"];
     return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "帰り道", lines }) }] } }] });
   });
   const result = await generateGeminiStory({
     apiKey: "test-key", stage: "poem", memory: "自転車で友達と帰った",
-    student: { name: "三浦 灯", selections: { motivation: "inquiry", interest: "story", action: "observant", quality: "insight" } }
+    student: { name: "三浦 灯" }, ...phrases
   });
   assert.equal(calls, 2);
   assert.equal(result.text, "自転車を押して\n友達と帰った\n同じ道をゆく");
@@ -70,7 +76,7 @@ test("poem generation retries a line longer than 30 characters", async (t) => {
       ["小さな約束を手のひらに", "今日の続きを歩いてゆく", "明日の椅子をひとつ置こう"];
     return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "明日の椅子", lines }) }] } }] });
   });
-  const result = await generateGeminiStory({ apiKey: "test-key", stage: "poem", draft: "短い物語。" });
+  const result = await generateGeminiStory({ apiKey: "test-key", stage: "poem", ...phrases });
   assert.equal(calls, 2);
   assert.equal(result.text.split("\n").length, 3);
 });
@@ -83,7 +89,7 @@ test("poem generation rejects embedded newlines and too many lines", async (t) =
   });
 
   await assert.rejects(
-    generateGeminiStory({ apiKey: "test-key", stage: "poem", draft: "短い物語。" }),
+    generateGeminiStory({ apiKey: "test-key", stage: "poem", ...phrases }),
     (error) => error instanceof GeminiStoryError && error.status === 502
   );
   assert.equal(calls, 2);
@@ -109,19 +115,51 @@ test("poem generation retries a missing title and rejects repeated invalid title
     const title = calls++ === 0 ? "" : "改行\n題名";
     return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title, lines: ["一", "二", "三"] }) }] } }] });
   });
-  await assert.rejects(generateGeminiStory({ apiKey: "test-key", stage: "poem" }),
+  await assert.rejects(generateGeminiStory({ apiKey: "test-key", stage: "poem", ...phrases }),
     (error) => error instanceof GeminiStoryError && error.status === 502);
   assert.equal(calls, 2);
 });
 
 test("provider failures remain typed so the caller can use its fallback", async (t) => {
   t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 429 }));
-  await assert.rejects(() => generateGeminiStory({ apiKey: "test-key", stage: "poem" }),
+  await assert.rejects(() => generateGeminiStory({ apiKey: "test-key", stage: "poem", ...phrases }),
     (error) => error instanceof GeminiStoryError && error.status === 429);
   t.mock.method(globalThis, "fetch", async () => { throw new DOMException("timeout", "TimeoutError"); });
-  await assert.rejects(() => generateGeminiStory({ apiKey: "test-key", stage: "poem" }),
+  await assert.rejects(() => generateGeminiStory({ apiKey: "test-key", stage: "poem", ...phrases }),
     (error) => error instanceof GeminiStoryError && error.status === 504);
   t.mock.method(globalThis, "fetch", async () => { throw new TypeError("fetch failed"); });
-  await assert.rejects(() => generateGeminiStory({ apiKey: "test-key", stage: "poem" }),
+  await assert.rejects(() => generateGeminiStory({ apiKey: "test-key", stage: "poem", ...phrases }),
     (error) => error instanceof GeminiStoryError && error.status === 502 && error.message === "Gemini connection failed.");
+});
+
+test("flower phrase uses all four labels and retries output outside 8–13 characters", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    const prompt = JSON.parse(init.body).contents[0].parts[0].text;
+    for (const label of ["原動力: 探究", "興味・関心: 背景・成り立ち", "思考・行動パターン: 慎重", "持ち味: 柔軟"]) {
+      assert.ok(prompt.includes(label));
+    }
+    const hanakotaba = calls++ === 0 ? "短すぎ" : "風を受けて歩いてゆく";
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ hanakotaba }) }] } }] });
+  });
+  assert.equal(await generateHanakotaba({ apiKey: "test-key", selections }), "風を受けて歩いてゆく");
+  assert.equal(calls, 2);
+});
+
+test("flower phrase rejects repeated invalid responses", async (t) => {
+  mockGemini(t, { hanakotaba: "「風を受けて歩いてゆく」" });
+  await assert.rejects(generateHanakotaba({ apiKey: "test-key", selections }),
+    (error) => error instanceof GeminiStoryError && error.status === 502);
+});
+
+test("flower phrase enforces the 8–13 character boundaries", async (t) => {
+  let value = "あ".repeat(7);
+  mockGemini(t, { get hanakotaba() { return value; } });
+  await assert.rejects(generateHanakotaba({ apiKey: "test-key", selections }), GeminiStoryError);
+  value = "あ".repeat(8);
+  assert.equal(await generateHanakotaba({ apiKey: "test-key", selections }), value);
+  value = "あ".repeat(13);
+  assert.equal(await generateHanakotaba({ apiKey: "test-key", selections }), value);
+  value = "あ".repeat(14);
+  await assert.rejects(generateHanakotaba({ apiKey: "test-key", selections }), GeminiStoryError);
 });

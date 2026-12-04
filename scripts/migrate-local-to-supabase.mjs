@@ -46,17 +46,45 @@ async function insertMissingRows(table, rows, conflict) {
 
 const visits = readLocalRows("ID");
 const poems = readLocalRows("generated-poems");
+const localStudents = readLocalRows("students");
 console.log(`Found ${students.length} student records, ${visits.length} local visits and ${poems.length} poem records.`);
 if (dryRun) {
   console.log("Dry run only; no Supabase data was changed.");
   process.exit(0);
 }
 
-await insertMissingRows("students", students.map((student) => ({
-  code: student.code,
-  booth: student.booth,
-  data: temporaryStudent(student)
-})), "code");
+await insertMissingRows("students", students.map((student) => {
+  const saved = localStudents.find((item) => item.code === student.code);
+  return {
+    code: student.code, booth: student.booth,
+    data: saved ? JSON.parse(saved.data) : temporaryStudent(student),
+    hanakotaba: saved?.hanakotaba ?? null
+  };
+}), "code");
+
+for (const student of localStudents.filter((item) => item.hanakotaba)) {
+  const query = new URLSearchParams({ select: "data,hanakotaba", code: `eq.${student.code}`, limit: "1" });
+  const existing = await supabaseJson(url, key, `/rest/v1/students?${query}`);
+  if (!Array.isArray(existing) || !existing[0]) throw new Error("The Supabase student could not be verified.");
+  const local = JSON.parse(student.data);
+  if (["motivation", "interest", "action", "quality"].some((id) =>
+    local.selections?.[id] !== existing[0].data.selections?.[id])) {
+    throw new Error("A local student profile differs from Supabase; resolve the conflict before migrating its flower phrase.");
+  }
+  if (existing[0].hanakotaba && existing[0].hanakotaba !== student.hanakotaba) {
+    throw new Error("A local student flower phrase differs from Supabase; resolve the conflict before migrating.");
+  }
+  if (!existing[0].hanakotaba) {
+    const filter = new URLSearchParams({
+      select: "code", code: `eq.${student.code}`, data: `eq.${JSON.stringify(existing[0].data)}`, hanakotaba: "is.null"
+    });
+    const result = await supabaseJson(url, key, `/rest/v1/students?${filter}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=representation" },
+      body: JSON.stringify({ hanakotaba: student.hanakotaba })
+    });
+    if (!Array.isArray(result) || !result.length) throw new Error("The student profile changed; retry the migration.");
+  }
+}
 
 for (const visit of visits) {
   const query = new URLSearchParams({ select: "id,code", code: `eq.${visit.code}`, limit: "1" });
@@ -68,10 +96,24 @@ for (const visit of visits) {
 }
 for (const visit of visits) {
   await insertMissingRows("ID", [visit], "code");
-  const query = new URLSearchParams({ select: "id", code: `eq.${visit.code}`, limit: "1" });
+  const query = new URLSearchParams({ select: "id,selections,hanakotaba", code: `eq.${visit.code}`, limit: "1" });
   const saved = await supabaseJson(url, key, `/rest/v1/ID?${query}`);
   if (!Array.isArray(saved) || saved[0]?.id !== visit.id) {
     throw new Error("The Supabase visitor ID could not be verified; poem migration stopped.");
+  }
+  if (visit.hanakotaba && (visit.selections !== saved[0].selections ||
+      (saved[0].hanakotaba && visit.hanakotaba !== saved[0].hanakotaba))) {
+    throw new Error("A visitor flower phrase differs from Supabase; resolve the conflict before migrating.");
+  }
+  if (visit.hanakotaba && !saved[0].hanakotaba) {
+    const filter = new URLSearchParams({
+      select: "id", id: `eq.${visit.id}`, selections: `eq.${visit.selections}`, hanakotaba: "is.null"
+    });
+    const result = await supabaseJson(url, key, `/rest/v1/ID?${filter}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=representation" },
+      body: JSON.stringify({ hanakotaba: visit.hanakotaba })
+    });
+    if (!Array.isArray(result) || !result.length) throw new Error("The visitor changed; retry the migration.");
   }
 }
 for (const poem of poems) {

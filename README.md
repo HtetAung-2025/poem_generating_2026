@@ -83,7 +83,7 @@ To load the 12 genres and their 240 WebP backgrounds from Supabase, run `supabas
 
 ## Gemini poems
 
-Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in `.dev.vars`. The default model is `gemini-2.5-flash`; if it is unavailable to your account, set `GEMINI_MODEL` to an available model. For Vercel, configure these as server-side environment variables and redeploy. If Gemini fails, the poem flow displays an error and allows a retry.
+Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in `.dev.vars`. The default model is `gemini-3.5-flash-lite`; if it is unavailable to your account, set `GEMINI_MODEL` to an available model supporting structured output. For Vercel, configure these as server-side environment variables and redeploy. If Gemini fails, the flow displays an error and allows a retry.
 
 Never expose the Gemini API key in browser code or in `NEXT_PUBLIC_*` variables.
 
@@ -91,13 +91,13 @@ Staff can edit student profiles at `/admin/students`. Set `STUDENT_ADMIN_PASSWOR
 
 ## 第二章：詩のシステム
 
-受付または第二章の「ここでIDをつくる」で呼び名を入力して質問に答えると、回答を表した花とIDを確認できます。QRコードまたは受付コードで「第二章」を開きます。同じ端末ではID画面の「この端末で第二章を開く」も使えます。第二章の共用端末で作成したIDは端末に保存されません。「別のIDを読み取る」で次の来場者に切り替えてください。
+受付または第二章の「ここでIDをつくる」で呼び名を入力して質問に答えると、回答をもとにGeminiが花言葉を作り、診断結果に表示します。回答完了時にIDを保存し、生成失敗時は同じIDで再試行します。回答を戻って変更すると、発行前のIDが残ることがあります。QRコードまたは受付コードで「第二章」を開きます。同じ端末ではID画面の「この端末で第二章を開く」も使えます。第二章の共用端末で作成したIDは端末に保存されません。「別のIDを読み取る」で次の来場者に切り替えてください。
 
-説明画面からおすすめ学生3人を表示し、1人を選んで学生時代の思い出を入力します。思い出は省略できます。Geminiが2人の個性と入力された思い出をもとに3〜6行の詩を作ります。完成した詩は縦書きで表示され、レシートとして印刷できます。生成に失敗した場合はエラーを表示し、再試行できます。APIキーと利用可能なモデルが必要で、利用料金が発生する場合があります。
+説明画面からおすすめ学生3人を表示し、1人を選んで学生時代の思い出を入力します。思い出は省略できます。Geminiが来場者と学生の花言葉、および思い出をもとに3〜6行の詩を作ります。学生の花言葉は画面に表示しません。未生成の既存IDや学生の花言葉は詩を作るときに生成・保存します。学生の回答を変更した場合は以前の花言葉を消し、次の詩の作成時に再生成します。完成した詩は縦書きで表示され、レシートとして印刷できます。生成に失敗した場合はエラーを表示し、再試行できます。APIキーと利用可能なモデルが必要で、花言葉と詩の生成にはそれぞれ利用料金が発生する場合があります。
 
 実際の回答が登録された学生が3人未満の場合は、スタッフが登録するか、テスト時に「デモモード」をオンにしてください。仮プロフィールには表示が付きます。本番では実際の回答を登録し、デモモードをオフにしてください。
 
-思い出とプロフィールはGeminiへ送信されます。名前などの個人情報は思い出に入力しないでください。思い出の入力自体は保存されませんが、保存される詩に内容が含まれることがあります。完成した詩はIDごとに保存され、同じIDで再表示されます。別の詩を作るには別のIDが必要です。完成した詩と来場者の呼び名は、以前の詩も含めて公開ギャラリーに自動的に表示されます。
+花言葉の生成には4つの回答、詩の生成には2つの花言葉と思い出がGeminiへ送信されます。名前などの個人情報は思い出に入力しないでください。思い出の入力自体は保存されませんが、保存される詩に内容が含まれることがあります。完成した詩はIDごとに保存され、同じIDで再表示されます。別の詩を作るには別のIDが必要です。完成した詩と来場者の呼び名は、以前の詩も含めて公開ギャラリーに自動的に表示されます。
 
 **データベースの更新（重要）:** [`0006_poem_only.sql`](supabase/migrations/0006_poem_only.sql) とローカルD1の `0004_poem_only.sql` は、以前の第二章に保存された詩を `legacy_poem` に移した後、小説・動画に関する列とそのデータを**永久に削除**します。新旧両方の詩がある場合は両方を残します。小説の閲覧機能は終了し、画像・動画のストレージオブジェクト自体は削除しません。
 
@@ -106,6 +106,8 @@ Staff can edit student profiles at `/admin/students`. Set `STUDENT_ADMIN_PASSWOR
 **IDと詩の分離:** 新しい `0007_separate_poems.sql`（Supabase）/ `0005_separate_poems.sql`（D1）はIDを `visits` に残し、詩と更新状態を `poems` に移します。同じIDに新旧両方の詩がある場合も両方を保持します。必ず全アプリを停止し、対象DBをバックアップしてから適用し、新しいアプリをデプロイしてください。旧アプリと新しいDB、または新しいアプリと旧DBを同時に使用しないでください。ID作成、既存QRの読取、詩の再表示とギャラリーを確認してから再開します。ローカルからSupabaseへのコピーで同じコードや詩に異なるデータがある場合は停止します。自動的に上書きしないため、管理者が内容を確認して調整してください。
 
 その後の [`0008_rename_id_and_poems.sql`](supabase/migrations/0008_rename_id_and_poems.sql)（Supabase）/ `0006_rename_id_and_poems.sql`（D1）で、テーブル名を `visits` → `ID`、`poems` → `generated-poems` に変更します。データと関連付けは保持されます。`0007`（D1は `0005`）をまだ適用していない場合は先に適用してください。SQLでこれらの新しい名前を使うときは、大文字とハイフンを保持するため `"ID"`、`"generated-poems"` のように二重引用符で囲みます。
+
+**花言葉:** バックアップ後に [`0009_hanakotaba.sql`](supabase/migrations/0009_hanakotaba.sql)（Supabase）/ `0007_hanakotaba.sql`（D1）を適用し、アプリを再デプロイまたは再起動してください。既存の回答・詩は変更せず、花言葉は必要になるまで空欄です。ローカルD1では学生の花言葉保存用テーブルも作られます。
 
 ### QRと他ブース連携
 

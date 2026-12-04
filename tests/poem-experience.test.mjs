@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { build } from "esbuild";
-import { demoStudents } from "../lib/story-data.mjs";
+import { demoStudents, students } from "../lib/story-data.mjs";
+import { temporaryStudent } from "../lib/second-chapter.mjs";
 
 const bundle = await build({
   entryPoints: [new URL("../lib/visits-server.ts", import.meta.url).pathname],
@@ -24,8 +25,14 @@ const { createVisit, readVisit, readPoemExperience, createPoemExperience, retire
 const code = "AB23456789";
 const row = {
   id: "11111111-1111-4111-8111-111111111111", code, visitor_name: "遥", selections: JSON.stringify(demoStudents[0].selections),
-  revision: 1, poem_work: null, legacy_poem: null
+  revision: 1, poem_work: null, legacy_poem: null, hanakotaba: "風を受けて歩いてゆく"
 };
+function studentRows(parsed) {
+  const codeFilter = parsed.searchParams.get("code");
+  if (!codeFilter) return [];
+  const student = students.find((item) => `eq.${item.code}` === codeFilter);
+  return student ? [{ code: student.code, data: temporaryStudent(student), hanakotaba: "光を見つけて笑い合う" }] : [];
+}
 const post = (body) => new Request("https://app.invalid", {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
 });
@@ -81,7 +88,7 @@ test("poem-only migration rejects malformed legacy data without dropping columns
 
 test("new and recovered visitor IDs work with separate local tables", async (t) => {
   const db = new DatabaseSync(":memory:");
-  for (const file of ["0000_visits.sql", "0001_booth_books.sql", "0002_second_chapter.sql", "0003_poem_work.sql", "0004_poem_only.sql", "0005_separate_poems.sql", "0006_rename_id_and_poems.sql"]) {
+  for (const file of ["0000_visits.sql", "0001_booth_books.sql", "0002_second_chapter.sql", "0003_poem_work.sql", "0004_poem_only.sql", "0005_separate_poems.sql", "0006_rename_id_and_poems.sql", "0007_hanakotaba.sql"]) {
     db.exec(readFileSync(new URL(`../drizzle/${file}`, import.meta.url), "utf8"));
   }
   const env = globalThis.__poemEnv;
@@ -101,9 +108,19 @@ test("new and recovered visitor IDs work with separate local tables", async (t) 
     db.close();
   });
   const input = { selections: demoStudents[0].selections, requestKey: "11111111-1111-4111-8111-111111111111", name: "遥" };
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    if (calls === 1) return new Response(null, { status: 429 });
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ hanakotaba: "風を受けて歩いてゆく" }) }] } }] });
+  });
+  assert.equal((await createVisit(post(input))).status, 503);
   const first = await (await createVisit(post(input))).json();
   const second = await (await createVisit(post(input))).json();
   assert.equal(first.visit.code, second.visit.code);
+  assert.equal(first.visit.hanakotaba, "風を受けて歩いてゆく");
+  assert.equal(calls, 2);
+  assert.equal(db.prepare('SELECT count(*) AS count FROM "ID"').get().count, 1);
   assert.equal((await (await readVisit(first.visit.code)).json()).visit.name, "遥");
 });
 
@@ -139,7 +156,7 @@ test("direct poem generation reserves once, survives concurrent updates, and res
       await waiting;
       return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "帰り道", lines: ["小さな約束", "帰り道の笑い声", "明日へ歩いてゆく"] }) }] } }] });
     }
-    if (parsed.pathname === "/rest/v1/students") return Response.json([]);
+    if (parsed.pathname === "/rest/v1/students") return Response.json(studentRows(parsed));
     if (parsed.pathname === "/rest/v1/ID") return Response.json([current]);
     assert.equal(parsed.pathname, "/rest/v1/generated-poems");
     if (init.method === "PATCH") {
@@ -162,7 +179,8 @@ test("direct poem generation reserves once, survives concurrent updates, and res
   assert.equal(result.poem.title, "帰り道");
   assert.equal(calls, 1);
   assert.match(prompt, /友達と帰った日/u);
-  assert.match(prompt, /Visitor choices: /u);
+  assert.match(prompt, /来場者の花言葉: 風を受けて歩いてゆく/u);
+  assert.match(prompt, /学生の花言葉: 光を見つけて笑い合う/u);
   assert.ok(!prompt.includes(code));
   assert.ok(!prompt.includes(row.visitor_name));
   assert.equal(current.legacy_poem, row.legacy_poem);
@@ -175,11 +193,11 @@ test("direct poem generation reserves once, survives concurrent updates, and res
 
 test("concurrent first poem reservations for a new ID generate only once", async (t) => {
   const db = new DatabaseSync(":memory:");
-  for (const file of ["0000_visits.sql", "0001_booth_books.sql", "0002_second_chapter.sql", "0003_poem_work.sql", "0004_poem_only.sql", "0005_separate_poems.sql", "0006_rename_id_and_poems.sql"]) {
+  for (const file of ["0000_visits.sql", "0001_booth_books.sql", "0002_second_chapter.sql", "0003_poem_work.sql", "0004_poem_only.sql", "0005_separate_poems.sql", "0006_rename_id_and_poems.sql", "0007_hanakotaba.sql"]) {
     db.exec(readFileSync(new URL(`../drizzle/${file}`, import.meta.url), "utf8"));
   }
-  db.prepare('INSERT INTO "ID" (id, code, creation_key, selections, visitor_name) VALUES (?, ?, ?, ?, ?)')
-    .run(row.id, code, "key", row.selections, row.visitor_name);
+  db.prepare('INSERT INTO "ID" (id, code, creation_key, selections, visitor_name, hanakotaba) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(row.id, code, "key", row.selections, row.visitor_name, row.hanakotaba);
   const env = globalThis.__poemEnv;
   const { SUPABASE_URL, SUPABASE_SECRET_KEY } = env;
   delete env.SUPABASE_URL;
@@ -203,6 +221,9 @@ test("concurrent first poem reservations for a new ID generate only once", async
   });
   const candidates = (await (await readPoemExperience(new Request("https://app.invalid?recommend=1&demo=1"), code)).json()).candidates;
   const input = { studentCode: candidates[0].studentCode, demo: true };
+  const selected = students.find((item) => item.code === input.studentCode);
+  db.prepare("INSERT INTO students (code, data, hanakotaba) VALUES (?, ?, ?)")
+    .run(selected.code, JSON.stringify(temporaryStudent(selected)), "光を見つけて笑い合う");
   const first = createPoemExperience(post(input), code);
   await called;
   const second = await createPoemExperience(post(input), code);
@@ -211,6 +232,53 @@ test("concurrent first poem reservations for a new ID generate only once", async
   assert.equal((await (await first).json()).poem.status, "ready");
   assert.equal(calls, 1);
   assert.equal(db.prepare('SELECT count(*) AS count FROM "generated-poems"').get().count, 1);
+});
+
+test("existing visitor and student phrases are generated once and used with the memory", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  for (const file of ["0000_visits.sql", "0001_booth_books.sql", "0002_second_chapter.sql", "0003_poem_work.sql", "0004_poem_only.sql", "0005_separate_poems.sql", "0006_rename_id_and_poems.sql", "0007_hanakotaba.sql"]) {
+    db.exec(readFileSync(new URL(`../drizzle/${file}`, import.meta.url), "utf8"));
+  }
+  db.prepare('INSERT INTO "ID" (id, code, creation_key, selections, visitor_name) VALUES (?, ?, ?, ?, ?)')
+    .run(row.id, code, "key", row.selections, row.visitor_name);
+  const env = globalThis.__poemEnv;
+  const { SUPABASE_URL, SUPABASE_SECRET_KEY } = env;
+  delete env.SUPABASE_URL; delete env.SUPABASE_SECRET_KEY;
+  env.DB = { prepare: (sql) => ({ bind: (...args) => ({
+    run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+    first: async () => db.prepare(sql).get(...args) ?? null
+  }) }) };
+  t.after(() => {
+    env.SUPABASE_URL = SUPABASE_URL; env.SUPABASE_SECRET_KEY = SUPABASE_SECRET_KEY;
+    delete env.DB; db.close();
+  });
+  let phrases = 0, poems = 0;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    const body = JSON.parse(init.body);
+    let result;
+    if (body.generationConfig.responseSchema.properties.hanakotaba) {
+      result = { hanakotaba: phrases++ === 0 ? "風を受けて歩いてゆく" : "光を見つけて笑い合う" };
+    } else {
+      poems++;
+      const prompt = body.contents[0].parts[0].text;
+      assert.match(prompt, /来場者の花言葉: 風を受けて歩いてゆく/u);
+      assert.match(prompt, /学生の花言葉: 光を見つけて笑い合う/u);
+      assert.match(prompt, /文化祭で友達と笑った/u);
+      assert.doesNotMatch(prompt, /遥|Visitor choices|学生のプロフィール/u);
+      result = { title: "光", lines: ["声を重ねて", "一歩を踏み出す", "その先へ"] };
+    }
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(result) }] } }] });
+  });
+  const candidates = (await (await readPoemExperience(new Request("https://app.invalid?recommend=1&demo=1"), code)).json()).candidates;
+  const input = { studentCode: candidates[0].studentCode, demo: true, memory: "文化祭で友達と笑った" };
+  const response = await createPoemExperience(post(input), code);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).poem.status, "ready");
+  assert.equal(db.prepare('SELECT hanakotaba FROM "ID" WHERE id = ?').get(row.id).hanakotaba, "風を受けて歩いてゆく");
+  assert.equal(db.prepare("SELECT hanakotaba FROM students WHERE code = ?").get(input.studentCode).hanakotaba, "光を見つけて笑い合う");
+  await createPoemExperience(post(input), code);
+  assert.equal(phrases, 2);
+  assert.equal(poems, 1);
 });
 
 test("Supabase reserves a first poem in the new table and restores it", async (t) => {
@@ -224,7 +292,7 @@ test("Supabase reserves a first poem in the new table and restores it", async (t
       }) }] } }] });
     }
     if (parsed.pathname === "/rest/v1/ID") return Response.json([row]);
-    if (parsed.pathname === "/rest/v1/students") return Response.json([]);
+    if (parsed.pathname === "/rest/v1/students") return Response.json(studentRows(parsed));
     assert.equal(parsed.pathname, "/rest/v1/generated-poems");
     if (init.method === "POST") {
       assert.equal(parsed.searchParams.get("on_conflict"), "visit_id");
@@ -247,6 +315,97 @@ test("Supabase reserves a first poem in the new table and restores it", async (t
   assert.equal(calls, 1);
 });
 
+test("Supabase saves missing visitor and student phrases before generating a poem", async (t) => {
+  const visitor = { ...row, hanakotaba: null };
+  let student = null, work = null, phraseCalls = 0;
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") {
+      const body = JSON.parse(init.body);
+      const phraseRequest = body.generationConfig.responseSchema.properties.hanakotaba;
+      const result = phraseRequest
+        ? { hanakotaba: phraseCalls++ === 0 ? "風を受けて歩いてゆく" : "光を見つけて笑い合う" }
+        : { title: "光", lines: ["声を重ねて", "一歩を踏み出す", "その先へ"] };
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(result) }] } }] });
+    }
+    if (parsed.pathname === "/rest/v1/ID") {
+      if (init.method === "PATCH") {
+        assert.equal(parsed.searchParams.get("hanakotaba"), "is.null");
+        visitor.hanakotaba = JSON.parse(init.body).hanakotaba;
+        return Response.json([{ hanakotaba: visitor.hanakotaba }]);
+      }
+      return Response.json([visitor]);
+    }
+    if (parsed.pathname === "/rest/v1/students") {
+      if (init.method === "POST") {
+        const inserted = JSON.parse(init.body);
+        student = { ...inserted, hanakotaba: null };
+        return new Response(null, { status: 201 });
+      }
+      if (init.method === "PATCH") {
+        assert.equal(parsed.searchParams.get("data"), `eq.${JSON.stringify(student.data)}`);
+        assert.equal(parsed.searchParams.get("hanakotaba"), "is.null");
+        student.hanakotaba = JSON.parse(init.body).hanakotaba;
+        return Response.json([{ hanakotaba: student.hanakotaba }]);
+      }
+      return Response.json(parsed.searchParams.has("code") && student ? [student] : []);
+    }
+    assert.equal(parsed.pathname, "/rest/v1/generated-poems");
+    if (init.method === "POST") {
+      work = JSON.parse(init.body);
+      return Response.json([work], { status: 201 });
+    }
+    if (init.method === "PATCH") {
+      Object.assign(work, JSON.parse(init.body));
+      return Response.json([{ visit_id: row.id }]);
+    }
+    return Response.json(work ? [work] : []);
+  });
+  const candidates = (await (await readPoemExperience(new Request("https://app.invalid?recommend=1&demo=1"), code)).json()).candidates;
+  const result = await createPoemExperience(post({ studentCode: candidates[0].studentCode, demo: true }), code);
+  assert.equal(result.status, 200);
+  assert.equal(visitor.hanakotaba, "風を受けて歩いてゆく");
+  assert.equal(student.hanakotaba, "光を見つけて笑い合う");
+  assert.equal(phraseCalls, 2);
+});
+
+test("a student answer change during phrase generation cannot save a stale phrase", async (t) => {
+  let student = null, work = null, poemCalls = 0;
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.hostname === "generativelanguage.googleapis.com") {
+      const body = JSON.parse(init.body);
+      if (!body.generationConfig.responseSchema.properties.hanakotaba) poemCalls++;
+      student.data = { ...student.data, selections: { ...student.data.selections,
+        motivation: student.data.selections.motivation === "change" ? "inquiry" : "change" } };
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ hanakotaba: "風を受けて歩いてゆく" }) }] } }] });
+    }
+    if (parsed.pathname === "/rest/v1/ID") return Response.json([row]);
+    if (parsed.pathname === "/rest/v1/students") {
+      if (init.method === "PATCH") {
+        assert.notEqual(parsed.searchParams.get("data"), `eq.${JSON.stringify(student.data)}`);
+        return Response.json([]);
+      }
+      if (!parsed.searchParams.has("code")) return Response.json([]);
+      if (!student) {
+        const code = parsed.searchParams.get("code").slice(3);
+        const selected = students.find((item) => item.code === code);
+        student = { code, data: temporaryStudent(selected), hanakotaba: null };
+      }
+      return Response.json([student]);
+    }
+    if (init.method === "POST") { work = JSON.parse(init.body); return Response.json([work]); }
+    if (init.method === "PATCH") { Object.assign(work, JSON.parse(init.body)); return Response.json([{ visit_id: row.id }]); }
+    return Response.json(work ? [work] : []);
+  });
+  const candidates = (await (await readPoemExperience(new Request("https://app.invalid?recommend=1&demo=1"), code)).json()).candidates;
+  const response = await createPoemExperience(post({ studentCode: candidates[0].studentCode, demo: true }), code);
+  assert.equal(response.status, 409);
+  assert.equal(student.hanakotaba, null);
+  assert.equal(JSON.parse(work.poem_work).status, "failed");
+  assert.equal(poemCalls, 0);
+});
+
 test("failed poems can be retried without a memory", async (t) => {
   const current = { ...row };
   let fail = true;
@@ -259,7 +418,7 @@ test("failed poems can be retried without a memory", async (t) => {
       assert.doesNotMatch(prompt, /Current novel:/u);
       return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "その先へ", lines: ["声を重ねて", "一歩を踏み出す", "その先へ"] }) }] } }] });
     }
-    if (parsed.pathname === "/rest/v1/students") return Response.json([]);
+    if (parsed.pathname === "/rest/v1/students") return Response.json(studentRows(parsed));
     if (init.method === "PATCH") {
       Object.assign(current, JSON.parse(init.body));
       return Response.json([{ id: current.id }]);
@@ -314,6 +473,7 @@ test("gallery reads completed poems from local D1", async (t) => {
   db.exec(readFileSync(new URL("../drizzle/0004_poem_only.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../drizzle/0005_separate_poems.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../drizzle/0006_rename_id_and_poems.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../drizzle/0007_hanakotaba.sql", import.meta.url), "utf8"));
   const saved = db.prepare('SELECT * FROM "generated-poems" WHERE visit_id = ?').get(row.id);
   assert.equal(JSON.parse(saved.poem_work).text, "新しい詩");
   assert.equal(JSON.parse(saved.legacy_poem).poem.text, "以前の詩");

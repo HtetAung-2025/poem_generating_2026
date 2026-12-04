@@ -74,12 +74,17 @@ export async function updateStudentSelections(request: Request, code: string) {
   }
   const existing = await findStudent(code);
   if (!existing) return response({ error: "学生IDが見つかりません。" }, 404);
+  const changed = existing.selectionsTemporary === true ||
+    Object.entries(input.selections).some(([id, value]) => existing.selections?.[id] !== value);
   const { url, key } = config();
   const query = new URLSearchParams({ code: `eq.${code}`, select: "data" });
   const updated = await supabaseJson(url, key, `/rest/v1/students?${query}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json", Prefer: "return=representation" },
-    body: JSON.stringify({ data: { ...existing, selections: input.selections, selectionsTemporary: false } })
+    body: JSON.stringify({
+      data: { ...existing, selections: input.selections, selectionsTemporary: false },
+      ...(changed ? { hanakotaba: null } : {})
+    })
   }) as { data: Student }[];
   if (!Array.isArray(updated) || !updated[0]) {
     return response({ error: "学生プロフィールを保存できませんでした。もう一度お試しください。" }, 409);

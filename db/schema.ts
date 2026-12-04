@@ -7,6 +7,13 @@ export const visits = sqliteTable("ID", {
   selections: text("selections").notNull(),
   revision: integer("revision").notNull().default(0),
   visitorName: text("visitor_name").notNull().default("来場者"),
+  hanakotaba: text("hanakotaba"),
+});
+
+export const students = sqliteTable("students", {
+  code: text("code").primaryKey(),
+  data: text("data").notNull(),
+  hanakotaba: text("hanakotaba"),
 });
 
 export const poems = sqliteTable("generated-poems", {
