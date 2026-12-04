@@ -9,5 +9,6 @@ declare namespace Cloudflare {
     SUPABASE_URL?: string;
     SUPABASE_SECRET_KEY?: string;
     STUDENT_ADMIN_PASSWORD?: string;
+    BOOTH_API_KEY?: string;
   }
 }

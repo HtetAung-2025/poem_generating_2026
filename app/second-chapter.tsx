@@ -6,15 +6,14 @@ import { categories } from "@/lib/story-data.mjs";
 import { studentCategories } from "@/lib/student-profiles.mjs";
 import type { Visit } from "@/lib/visit-types";
 import { CameraScanner, displayCode, readCode } from "./scanning";
-import { IdFigure } from "./visual";
+import { FlowerArtwork, IdFigure } from "./visual";
 import { Bookshelf } from "./bookshelf";
+import { Entrance, VisitPass } from "./experience-parts";
 
 type Candidate = {
   studentCode: string; studentName: string; selections: Record<string, string>;
   temporary: boolean; reason: string; profileIntroduction: string;
 };
-type Opening = { title: string; sections: string[] };
-const foodSuggestions = ["カレーライス", "寿司", "ラーメン"];
 const memorySuggestions = [
   "誰かと一緒に笑った時間",
   "友達と帰り道を歩いた日",
@@ -61,7 +60,6 @@ export async function chapterRequest<T>(path: string, init?: RequestInit): Promi
   if (!response.ok) throw new Error(data.error || "通信できませんでした。");
   return data;
 }
-
 function StudentVisit({ chapter }: { chapter: Chapter }) {
   return <p className="student-visit-message">
     {chapter.studentName}さんのところに行ってみてください。
@@ -82,9 +80,9 @@ export function Receipt({ chapter, onCoverLoad, onCoverError }: {
   </article>;
 }
 
-export function PoemReceipt({ text }: { text: string }) {
+export function PoemReceipt({ text, title = "思い出の詩" }: { text: string; title?: string }) {
   return <article className="chapter-receipt" aria-label="詩のレシート">
-    <h3>思い出の詩</h3>
+    <h3>{title}</h3>
     <p className="chapter-receipt-story poem-receipt-text">{text}</p>
   </article>;
 }
@@ -172,16 +170,10 @@ function AnimatedStory({ chapter }: { chapter: Chapter }) {
   </section>;
 }
 
-export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: string }) {
+export function LegacySecondChapterBooth({ incomingCode = "" }: { incomingCode?: string }) {
   const [input, setInput] = useState(incomingCode ? displayCode(incomingCode) : "");
   const [camera, setCamera] = useState(false);
   const [visit, setVisit] = useState<Visit | null>(null);
-  const [candidates, setCandidates] = useState<Candidate[]>([]);
-  const [studentCode, setStudentCode] = useState("");
-  const [demo, setDemo] = useState(false);
-  const [food, setFood] = useState("");
-  const [opening, setOpening] = useState<Opening | null>(null);
-  const [stage, setStage] = useState<"favorites" | "students">("favorites");
   const [chapter, setChapter] = useState<Chapter | null>(null);
   const [busy, setBusy] = useState(Boolean(incomingCode));
   const [error, setError] = useState("");
@@ -287,59 +279,6 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
     window.history.replaceState(null, "", "/?view=second");
     void load(incomingCode);
   }, [incomingCode, load]);
-  async function recommend() {
-    setCandidates([]);
-    setStudentCode("");
-    setError("");
-    setBusy(true);
-    try {
-      const result = await chapterRequest<{ candidates: Candidate[] }>(`${base}?recommend=1${demo ? "&demo=1" : ""}`);
-      setCandidates(result.candidates);
-      setStudentCode(result.candidates[0]?.studentCode ?? "");
-      setStage("students");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "推薦を取得できませんでした。");
-    } finally { setBusy(false); }
-  }
-  async function generateOpening() {
-    setCandidates([]);
-    setStudentCode("");
-    setOpening(null);
-    setError("");
-    setBusy(true);
-    try {
-      const result = await chapterRequest<{ opening: Opening }>(base, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stage: "opening", food })
-      });
-      setOpening(result.opening);
-      setStage("students");
-      try {
-        const recommendations = await chapterRequest<{ candidates: Candidate[] }>(
-          `${base}?recommend=1${demo ? "&demo=1" : ""}`
-        );
-        setCandidates(recommendations.candidates);
-        setStudentCode(recommendations.candidates[0]?.studentCode ?? "");
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "推薦を取得できませんでした。");
-      }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "導入を生成できませんでした。");
-    } finally { setBusy(false); }
-  }
-  async function create() {
-    setBusy(true);
-    setError("");
-    try {
-      const result = await chapterRequest<{ chapter: Chapter }>(base, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stage: "complete", studentCode, demo, food, opening })
-      });
-      setChapter(result.chapter);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "小説を作れませんでした。");
-    } finally { setBusy(false); }
-  }
   async function cover() {
     setBusy(true);
     setError("");
@@ -361,16 +300,20 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
     } finally { setBusy(false); }
   }
   function reset() {
-    setVisit(null); setChapter(null); setCandidates([]); setStudentCode(""); setInput(""); setError(""); setDemo(false);
-    setFood(""); setOpening(null); setStage("favorites");
+    setVisit(null); setChapter(null); setInput(""); setError("");
     setPoemError(""); setPoemBusy(false); setMemoryChoice(""); setMemoryText("");
   }
+
+  if (visit && !chapter) return <div className="chapter-booth">
+    <p>{error || "このIDに保存された第二章の小説はありません。"}</p>
+    <button className="text-button" type="button" onClick={reset}>別のIDを読み取る</button>
+  </div>;
 
   return <div className="chapter-booth">
     <header className="chapter-heading">
       <p className="eyebrow">第二章 <span>/</span> CHAPTER TWO</p>
-      <h1>出会いから、<br/>小さな物語を。</h1>
-      <p>あなたのIDをひらいて、学生との新しい出会いを始めましょう。</p>
+      <h1>保存された<br/>小説を読む。</h1>
+      <p>あなたのIDをひらいて、以前の小説を読み返せます。</p>
     </header>
     {!visit ? <div className="chapter-intro-grid">
       <section className="chapter-contents-panel">
@@ -393,7 +336,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
           </form>
         </section>
         <p className="chapter-reception-link">まだIDをつくっていませんか？<br/><a href={receptionHref}>受付・来場者ページでIDをつくる　↗</a></p>
-        <p className="chapter-flow-note">IDをひらく　→　好きな食べ物から起承を生成　→　学生との出会いで完成</p>
+        <p className="chapter-flow-note">保存された小説はそのまま読み返せます。</p>
       </div>
     </div> : <>
       <section className="chapter-id">
@@ -402,101 +345,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
             <strong>{choices.find(([key]) => key === visit.selections[id])?.[1]}</strong></li>)}</ul>
         </div>
       </section>
-      {!chapter ? <>
-        <nav className="chapter-progress" aria-label="小説をつくる手順">
-          <button type="button" className={stage === "favorites" ? "is-current" : ""} onClick={() => setStage("favorites")}>01　好きな食べ物を入力</button>
-          <button type="button" className={stage === "students" ? "is-current" : ""} disabled={!candidates.length}
-            onClick={() => setStage("students")}>02　学生と出会う</button>
-          <span>03　小説を持ち帰る</span>
-        </nav>
-        {stage === "favorites" ? <section className="chapter-preferences">
-          <header className="chapter-section-heading">
-            <p className="eyebrow">第二章 <span>/</span> あなたを知る</p>
-            <h2>あなたの「好き」を、<br/>物語のきっかけに。</h2>
-            <p>好きな食べ物を一つ教えてください。その言葉から、Geminiが物語の起承を書きます。</p>
-          </header>
-          <form onSubmit={(event) => { event.preventDefault(); void generateOpening(); }}>
-            <div className="chapter-preference-fields">
-              <div className="chapter-preference-field">
-                <span className="chapter-step-number">01</span>
-                <label htmlFor="chapter-favorite-food"><strong>好きな食べ物</strong></label>
-                <input id="chapter-favorite-food" value={food} maxLength={40} autoComplete="off"
-                  placeholder="例：カレーライス"
-                  onChange={(event) => {
-                    setFood(event.currentTarget.value);
-                    setOpening(null);
-                    setCandidates([]);
-                    setStudentCode("");
-                    setStage("favorites");
-                  }}/>
-                <div className="chapter-preference-options" role="group" aria-label="好きな食べ物の候補">
-                  {foodSuggestions.map((suggestion) => <button className="chapter-preference-option" type="button" key={suggestion}
-                    aria-pressed={food === suggestion}
-                    onClick={() => {
-                      setFood(suggestion);
-                      setOpening(null);
-                      setCandidates([]);
-                      setStudentCode("");
-                      setStage("favorites");
-                    }}>{suggestion}</button>)}
-                </div>
-              </div>
-            </div>
-            <p className="chapter-preference-note">入力した食べ物が物語の出来事を動かすきっかけになります。</p>
-            <label className="chapter-demo-toggle"><input type="checkbox" checked={demo} disabled={busy} onChange={(event) => {
-              setDemo(event.currentTarget.checked); setCandidates([]); setStudentCode(""); setError("");
-            }}/> デモモード：仮の学生プロフィールを推薦に含める</label>
-            <div className="chapter-step-actions">
-              <button className="text-button" type="button" onClick={reset}>← IDを読み込み直す</button>
-              <button className="button button-primary" type="submit" disabled={busy || !food.trim()}>
-                {busy ? "Geminiが導入を書いています" : "導入を読んで学生と出会う　→"}
-              </button>
-            </div>
-          </form>
-        </section> : <section className="chapter-students">
-          <header className="chapter-section-heading">
-            <p className="eyebrow">第二章 <span>/</span> 学生と出会う</p>
-            <h2>誰かの個性と、<br/>あなたの物語が出会う。</h2>
-            <p>まず、好きな食べ物からGeminiが書いた起承を読み、学生のプロフィール紹介を見て一人選んでください。</p>
-          </header>
-          <section className="chapter-preview">
-            <div className="chapter-preview-heading"><p>Geminiが書いた起承</p><h3>{opening?.title}</h3>
-              <span>好きな食べ物「{food}」から生まれた物語の導入</span></div>
-            <div className="chapter-preview-story">
-              {opening?.sections.map((section, index) => <p key={index}>{section}</p>)}
-            </div>
-          </section>
-          <h2 className="chapter-list-heading">おすすめ学生</h2>
-          <p className="chapter-section-caption">思考行動パターンと持ち味など、プロフィールをもとに紹介します。</p>
-          {candidates.length ? <div className="chapter-candidates">{candidates.map((candidate, index) =>
-            <label key={candidate.studentCode} className="chapter-candidate">
-              <span className="chapter-candidate-meta">学生 {String(index + 1).padStart(2, "0")}
-                <span>{studentCode === candidate.studentCode ? "● 選択中" : "○ 選ぶ"}</span></span>
-              <input type="radio" name="student" value={candidate.studentCode}
-                checked={studentCode === candidate.studentCode} onChange={() => setStudentCode(candidate.studentCode)}/>
-              <strong>{studentChoice("motivation", candidate.selections.motivation)}から、
-                {studentChoice("interest", candidate.selections.interest)}へ。</strong>
-              <p>{studentChoice("action", candidate.selections.action)} / {studentChoice("quality", candidate.selections.quality)}</p>
-              <p>{candidate.profileIntroduction}</p>
-              <p>{candidate.reason}　{candidate.studentName}（{candidate.studentCode}）{candidate.temporary && "［仮データ］"}</p>
-            </label>)}</div>
-            : busy ? <p role="status">学生のプロフィールを照合しています。</p>
-            : <div className="chapter-step-actions">
-              <p>おすすめ学生を読み込めませんでした。</p>
-              <button className="button button-secondary" type="button" disabled={busy} onClick={() => void recommend()}>
-                {busy ? "学生を探しています" : "学生をもう一度探す"}
-              </button>
-            </div>}
-          <div className="chapter-step-actions">
-            <button className="text-button" type="button" onClick={() => setStage("favorites")}>← 好きな食べ物を編集する</button>
-            <button className="button button-primary" type="button" disabled={!studentCode || !opening || busy}
-              onClick={() => void create()}>{busy ? "小説をつくっています" : "この学生と小説を作り始める　→"}</button>
-          </div>
-        </section>}
-      </> : <>
-        <nav className="chapter-progress" aria-label="小説をつくる手順">
-          <span>01　好きなものを答える</span><span>02　学生と出会う</span><span className="is-current">03　小説を持ち帰る</span>
-        </nav>
+      {chapter && <>
         {chapter.temporary && <p className="feedback">仮の学生プロフィールを使った小説です。</p>}
         {chapter.fallback && <p className="feedback" role="status">Gemini生成ではなく、応答がなかったため自動作成した小説を表示しています。</p>}
         <div className="chapter-story-layout">
@@ -573,11 +422,252 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
             </>}
           </aside>
         </div>
-        <p className="chapter-student-visit">別の学生と、もうひとつの物語を。 <button className="text-button" type="button" disabled={busy} onClick={reset}>学生を選び直す　→</button></p>
         <p>{chapter.studentName}さんのところに行ってみてください。</p>
       </>}
       <button className="text-button" type="button" disabled={busy} onClick={reset}>別のIDを読み取る</button>
     </>}
+    {error && <p className="feedback" role="alert">{error}</p>}
+  </div>;
+}
+type PoemWork = {
+  status: "generating" | "ready" | "failed";
+  studentCode: string; studentName: string; studentBooth: string; temporary: boolean;
+  studentSelections: Record<string, string>; title?: string; text?: string; message?: string;
+};
+type PoemStage = "opening" | "scan" | "create-id" | "id-pass" | "explanation" | "students" | "memory" | "loading" | "result";
+
+function PoemFlower({ picks, student = false }: { picks: Record<string, string>; student?: boolean }) {
+  const options = student ? studentCategories : categories;
+  const valid = options.every(({ id, choices }) => choices.some(([key]) => key === picks[id]));
+  return valid ? <FlowerArtwork picks={picks} student={student}/> : <IdFigure picks={picks} student={student}/>;
+}
+
+function PoemPerson({ name, picks, description, student = false }: {
+  name: string; picks: Record<string, string>; description: string; student?: boolean;
+}) {
+  return <div className="poem-person">
+    <div className="poem-person-flower"><PoemFlower picks={picks} student={student}/></div>
+    <div><p>{description}</p><strong>{name}</strong></div>
+  </div>;
+}
+
+export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: string }) {
+  const [stage, setStage] = useState<PoemStage>("opening");
+  const [input, setInput] = useState(incomingCode ? displayCode(incomingCode) : "");
+  const [camera, setCamera] = useState(false);
+  const [visit, setVisit] = useState<Visit | null>(null);
+  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [selected, setSelected] = useState("");
+  const [demo, setDemo] = useState(false);
+  const [memory, setMemory] = useState("");
+  const [poem, setPoem] = useState<PoemWork | null>(null);
+  const [busy, setBusy] = useState(Boolean(incomingCode));
+  const [error, setError] = useState("");
+  const initialRead = useRef(false);
+  const mounted = useSyncExternalStore(subscribe, isClient, isServer);
+  const base = visit ? `/api/visits/${visit.code}/poem` : "";
+  const candidate = candidates.find(({ studentCode }) => studentCode === selected);
+  const student = poem?.status === "generating" ? {
+    name: poem.studentName, picks: poem.studentSelections,
+    description: `${studentChoice("action", poem.studentSelections.action)}・${studentChoice("quality", poem.studentSelections.quality)}`
+  } : candidate ? {
+    name: candidate.studentName, picks: candidate.selections, description: candidate.profileIntroduction
+  } : null;
+  const visitorDescription = visit
+    ? categories.map(({ id, choices }) => choices.find(([key]) => key === visit.selections[id])?.[1]).filter(Boolean).join("・")
+    : "";
+
+  const load = useCallback(async (text: string, showOpening = false) => {
+    const code = readCode(text, "session");
+    setCamera(false);
+    setError("");
+    if (!code) { setError("受付コードを確認してください。"); setBusy(false); return; }
+    setBusy(true);
+    try {
+      const data = await chapterRequest<{ visit: Visit; poem: PoemWork | null }>(`/api/visits/${code}/poem`);
+      setVisit(data.visit);
+      setPoem(data.poem);
+      setInput(displayCode(code));
+      if (data.poem?.status === "ready") setStage("result");
+      else if (data.poem?.status === "generating") setStage("loading");
+      else {
+        if (data.poem?.message) setError(data.poem.message);
+        setStage(showOpening && !data.poem ? "opening" : "explanation");
+      }
+    } catch (cause) {
+      setStage("scan");
+      setError(cause instanceof Error ? cause.message : "IDを読み取れませんでした。");
+    } finally { setBusy(false); }
+  }, []);
+
+  useEffect(() => {
+    if (!incomingCode || initialRead.current) return;
+    initialRead.current = true;
+    window.history.replaceState(null, "", "/?view=second");
+    void load(incomingCode, true);
+  }, [incomingCode, load]);
+
+  useEffect(() => {
+    if (!base || poem?.status !== "generating") return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void chapterRequest<{ poem: PoemWork | null }>(base).then((result) => {
+        if (!active || !result.poem) return;
+        setPoem(result.poem);
+        if (result.poem.status === "ready") { setError(""); setStage("result"); }
+        if (result.poem.status === "failed") {
+          setError(result.poem.message || "詩を生成できませんでした。");
+          setStage("explanation");
+        }
+      }).catch((cause: unknown) => {
+        if (active) setError(cause instanceof Error ? cause.message : "詩の状態を確認できませんでした。");
+      });
+    }, 3000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [base, poem?.status]);
+
+  async function recommend(useDemo = demo) {
+    setBusy(true); setError(""); setCandidates([]); setSelected("");
+    try {
+      const data = await chapterRequest<{ candidates: Candidate[] }>(`${base}?recommend=1${useDemo ? "&demo=1" : ""}`);
+      setCandidates(data.candidates);
+      setStage("students");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "学生を探せませんでした。");
+    } finally { setBusy(false); }
+  }
+
+  async function generate() {
+    if (!selected || busy) return;
+    setBusy(true); setError(""); setStage("loading");
+    try {
+      const data = await chapterRequest<{ poem: PoemWork }>(base, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ studentCode: selected, demo, memory })
+      });
+      setPoem(data.poem);
+      if (data.poem.status === "ready") setStage("result");
+      else if (data.poem.status === "failed") {
+        setError(data.poem.message || "詩を生成できませんでした。");
+        setStage("memory");
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "詩を生成できませんでした。");
+      setStage("memory");
+    } finally { setBusy(false); }
+  }
+
+  function reset() {
+    setVisit(null); setInput(""); setCandidates([]); setSelected(""); setPoem(null);
+    setMemory(""); setDemo(false); setError(""); setStage("scan");
+  }
+
+  return <div className="poem-experience">
+    {stage === "opening" && <section className="poem-opening">
+      <h1>詩からはじまる、<br/>出会い。</h1>
+      <div><p>あなたと学生。<br/>違う個性が重なったら、<br/>どんな言葉が生まれるだろう。</p>
+        <button className="poem-next" type="button" disabled={busy}
+          onClick={() => setStage(visit ? "explanation" : "scan")}>始める　→</button></div>
+    </section>}
+    {stage === "scan" && <section className="poem-scan">
+      <h1>あなたのIDをひらく</h1>
+      <p>受付でもらったQRコードを読み取るか、受付コードを入力してください。</p>
+      {camera ? <CameraScanner onRead={(text) => void load(text)} onClose={() => setCamera(false)}/> :
+        <button className="button button-primary" type="button" disabled={busy} onClick={() => setCamera(true)}>QRコードを読み取る</button>}
+      <form className="code-form" onSubmit={(event) => { event.preventDefault(); void load(input); }}>
+        <label htmlFor="poem-code">受付コード</label>
+        <input id="poem-code" value={input} onChange={(event) => setInput(event.currentTarget.value)}
+          autoCapitalize="characters" autoComplete="off" placeholder="例：37VP4-VTKT6"/>
+        <button className="button button-secondary" disabled={busy} type="submit">{busy ? "読み込み中" : "このIDで進む　→"}</button>
+      </form>
+      <p>まだIDをつくっていませんか？</p>
+      <button className="button button-secondary" type="button" onClick={() => setStage("create-id")}>ここでIDをつくる</button>
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+      <a className="text-button" href="/?view=poem-gallery">ギャラリーを見る</a>
+    </section>}
+    {stage === "create-id" && <><Entrance remember={false} onCreate={(created) => {
+      setVisit(created); setStage("id-pass"); window.scrollTo({ top: 0, behavior: "instant" });
+    }}/>
+      <button className="text-button centered" type="button" onClick={reset}>ID読み取りに戻る</button>
+    </>}
+    {stage === "id-pass" && visit && <section className="visitor-pass-panel">
+      <h1>{visit.name}さんの来場者ID</h1>
+      <p>QRコードを撮影するか、受付コードを控えてください。</p>
+      <VisitPass visit={visit} destination="second"/>
+      <button className="button button-primary" type="button" onClick={() => setStage("explanation")}>このIDで詩をつくる</button>
+      <button className="text-button" type="button" onClick={reset}>別のIDを読み取る</button>
+    </section>}
+    {stage === "explanation" && visit && <section className="poem-explanation">
+      <div className="poem-explanation-person"><div className="poem-large-flower"><PoemFlower picks={visit.selections}/></div>
+        <strong>{visit.name}さん</strong><p>{visitorDescription}</p></div>
+      <div className="poem-explanation-copy"><h1>あなたの個性と<br/>異なる学生と出会って<br/>詩を作りませんか？</h1>
+        <label className="poem-demo"><input type="checkbox" checked={demo} disabled={busy}
+          onChange={(event) => setDemo(event.currentTarget.checked)}/> デモモード：仮の学生を含める</label>
+        <button className="poem-next" type="button" disabled={busy}
+          onClick={() => void recommend()}>{busy ? "学生を探しています…" : "おすすめの学生を見る　→"}</button>
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+        <a className="text-button" href="/?view=poem-gallery">ギャラリーを見る</a>
+        <button className="text-button" type="button" onClick={() => setStage("id-pass")}>IDのQRコードを表示</button>
+        <button className="text-button" type="button" onClick={reset}>別のIDを読み取る</button>
+      </div>
+    </section>}
+    {stage === "students" && <section className="poem-students">
+      <h1>あなたの個性から、思いがけない出会いへ。</h1>
+      <p>あなたとは異なる個性をもつ学生たちです。<br/>組み合わせる相手によって、生まれる詩も変わります。</p>
+      <div className="poem-candidates">{candidates.map((item) => <label key={item.studentCode}
+        className={`poem-candidate${selected === item.studentCode ? " is-selected" : ""}`}>
+        <input type="radio" name="poem-student" value={item.studentCode} checked={selected === item.studentCode}
+          onChange={() => setSelected(item.studentCode)}/>
+        <span className="poem-candidate-flower"><PoemFlower picks={item.selections} student/></span>
+        <strong>{item.studentName}</strong><span>{item.profileIntroduction}</span>
+        {item.temporary && <small>仮のプロフィール</small>}
+      </label>)}</div>
+      <button className="poem-main-button" type="button" disabled={!selected} onClick={() => { setError(""); setStage("memory"); }}>
+        この学生との詩をつくる</button>
+      <button className="text-button" type="button" onClick={() => setStage("explanation")}>← 戻る</button>
+    </section>}
+    {stage === "memory" && <section className="poem-question">
+      <h1>学生時代の思い出は？</h1>
+      <p>あの頃の思い出が、今の自分につながる何かを見つける<br/>きっかけになるかもしれません。</p>
+      <form onSubmit={(event) => { event.preventDefault(); void generate(); }}>
+        <label className="sr-only" htmlFor="poem-memory">学生時代の思い出（120文字以内）</label>
+        <textarea id="poem-memory" maxLength={120} rows={3} value={memory}
+          placeholder="文化祭で友達と遅くまで準備した" onChange={(event) => setMemory(event.currentTarget.value)}/>
+        <p className="poem-privacy">入力は任意です。名前などの個人情報は書かないでください。思い出とプロフィールはGeminiへ送信されます。入力自体は保存されませんが、詩に内容が含まれることがあります。完成した詩と呼び名はギャラリーに公開されます。</p>
+        <div className="poem-question-actions"><button className="text-button" type="button" onClick={() => { setError(""); setStage("students"); }}>← 戻る</button>
+          <button className="poem-next" type="submit" disabled={busy}>次へ　→</button></div>
+      </form>
+    </section>}
+    {stage === "loading" && visit && <section className="poem-loading" aria-live="polite">
+      <h1>ふたりの詩を作っています…</h1>
+      <div className="poem-pair">
+        <div><div className="poem-large-flower"><PoemFlower picks={visit.selections}/></div><strong>{visit.name}さん</strong></div>
+        <span aria-hidden="true">×</span>
+        {student && <div><div className="poem-large-flower"><PoemFlower picks={student.picks} student/></div><strong>{student.name}</strong></div>}
+      </div>
+    </section>}
+    {stage === "result" && visit && poem?.status === "ready" && poem.text && <section className="poem-result">
+      <div className="poem-result-people">
+        <PoemPerson name={`${visit.name}さん`} picks={visit.selections} description={visitorDescription}/>
+        <span aria-hidden="true">×</span>
+        <PoemPerson name={poem.studentName} picks={poem.studentSelections}
+          description={`${studentChoice("action", poem.studentSelections.action)}・${studentChoice("quality", poem.studentSelections.quality)}`} student/>
+      </div>
+      <div className="poem-result-body"><h1>{poem.title || "題名を準備中"}</h1>
+        <div className="poem-vertical">{poem.text.split("\n").map((line, index) => <p key={index}>{line}</p>)}</div>
+      </div>
+      <p>{poem.studentName}さんのところに行ってみてください。
+        {poem.studentBooth ? `ブース番号は${poem.studentBooth}です。` : "ブース番号はスタッフにお尋ねください。"}</p>
+      {poem.temporary && <p>仮の学生プロフィールを使った詩です。</p>}
+      <p>この詩と呼び名はギャラリーに公開されています。</p>
+      <div className="poem-result-actions">
+        <button className="button button-secondary" type="button" disabled={!mounted} onClick={() => window.print()}>詩を印刷する</button>
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+        <a className="button button-primary" href="/?view=poem-gallery">ギャラリーに送る</a>
+        <button className="text-button" type="button" onClick={reset}>別のIDを読み取る</button>
+      </div>
+      {mounted && createPortal(<div className="poem-print-root"><PoemReceipt text={poem.text} title={poem.title || "題名を準備中"}/></div>, document.body)}
+    </section>}
     {error && <p className="feedback" role="alert">{error}</p>}
   </div>;
 }

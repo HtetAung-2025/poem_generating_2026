@@ -1,4 +1,3 @@
-import { readGalleryBooks } from "@/lib/visits-server";
-
+import { retiredNovel } from "@/lib/visits-server";
 export const dynamic = "force-dynamic";
-export const GET = readGalleryBooks;
+export const GET = retiredNovel;

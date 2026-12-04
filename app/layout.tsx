@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "出会うたび、小説が生まれ変わる｜克×進",
-  description: "4つのかたちでIDをつくり、学生との出会いを一編の小説に。",
+  title: "詩からはじまる、出会い｜克×進",
+  description: "あなたの個性と学生の個性から、詩をつくる体験。",
   referrer: "no-referrer",
   icons: { icon: "/favicon.svg" }
 };

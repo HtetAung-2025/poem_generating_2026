@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Icon } from "./visual";
+import { visitorQrCode } from "@/lib/visitor-qr.mjs";
 
 export function Modal({ title, onClose, children, wide = false }: {
   title: string; onClose: () => void; children: ReactNode; wide?: boolean;
@@ -29,22 +30,25 @@ export function Modal({ title, onClose, children, wide = false }: {
   </dialog>;
 }
 
-export function QrCode({ query, label }: { query: string; label: string }) {
+export function QrCode({ query, label, raw = false }: { query: string; label: string; raw?: boolean }) {
   const [data, setData] = useState("");
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let active = true;
     import("qrcode").then(async ({ toDataURL }) => {
-      const url = new URL(query, window.location.origin).href;
-      const encoded = await toDataURL(url, {
+      const value = raw ? query : new URL(query, window.location.origin).href;
+      const encoded = await toDataURL(value, {
         width: 256, margin: 4, errorCorrectionLevel: "M",
         color: { dark: "#211936", light: "#ffffff" }
       });
-      if (active) setData(encoded);
-    }).catch(() => { if (active) setData(""); });
+      if (active) { setData(encoded); setFailed(false); }
+    }).catch(() => { if (active) { setData(""); setFailed(true); } });
     return () => { active = false; };
-  }, [query]);
+  }, [query, raw]);
   return <div className="qr-frame">
-    {data ? <img src={data} width={176} height={176} alt={label}/> : <span aria-hidden="true"><Icon name="scan" size={44}/></span>}
+    {data ? <img src={data} width={176} height={176} alt={label}/> : failed
+      ? <span role="alert">QRコードを作成できませんでした。</span>
+      : <span aria-hidden="true"><Icon name="scan" size={44}/></span>}
   </div>;
 }
 
@@ -119,6 +123,7 @@ export function CameraScanner({ onRead, onClose }: { onRead: (text: string) => v
 
 export function readCode(text: string, kind: "student" | "session") {
   let value = text.trim();
+  if (kind === "session" && value.startsWith("{")) value = visitorQrCode(value);
   if (/^https?:\/\//i.test(value)) {
     try {
       const url = new URL(value);

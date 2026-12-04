@@ -26,6 +26,7 @@
     "supabase:migrate:dry-run": "node --env-file=.dev.vars scripts/migrate-local-to-supabase.mjs --dry-run",
     "supabase:migrate": "node --env-file=.dev.vars scripts/migrate-local-to-supabase.mjs",
     "supabase:genres:sync": "node --env-file=.dev.vars scripts/sync-supabase-genres.mjs",
+    "supabase:poem-titles": "node --env-file=.dev.vars scripts/backfill-poem-titles.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "drizzle-kit generate",
     "build:local": "NOVEL_LOCAL_BUILD=1 node --import ./scripts/sites-env.mjs scripts/run-framework.mjs build"

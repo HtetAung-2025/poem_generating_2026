@@ -48,6 +48,28 @@ export function IdFigure({ picks, className = "", student = false }: { picks: Se
   </div>;
 }
 
+export function FlowerArtwork({ picks, student = false }: { picks?: Selections; student?: boolean }) {
+  function shade(categoryId: string, initial: string, dark = false) {
+    if (!picks) return initial;
+    const category = (student ? studentCategories : categories).find(({ id }) => id === categoryId);
+    const index = category?.choices.findIndex(([key]) => key === picks[categoryId]) ?? -1;
+    if (index < 0 || !category) throw new Error(`Invalid flower selection for ${categoryId}.`);
+    const ratio = index / Math.max(category.choices.length - 1, 1);
+    const level = Math.round(dark ? 35 + ratio * 90 : 245 - ratio * 100);
+    return `rgb(${level}, ${level}, ${level})`;
+  }
+  return <svg viewBox="0 0 200 330" aria-hidden="true">
+    <g stroke="#000" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round">
+      <path fill={shade("action", "#ccc")} d="M100 8c-19 0-33 13-35 33C43 29 19 41 16 61c-2 14 4 27 18 38-15 13-17 30-7 44 9 14 25 19 39 12 3 21 16 33 34 33s31-12 34-33c14 7 30 2 39-12 10-14 8-31-7-44 14-11 20-24 18-38-3-20-27-32-49-20-2-20-16-33-35-33Z"/>
+      <circle cx="100" cy="99" r="22" fill={shade("motivation", "#fff")}/>
+      <path d="M100 196v102" fill="none" stroke={shade("interest", "#000", true)}/>
+      <path fill={shade("quality", "#ccc")} d="M100 312C91 272 59 244 17 244c-5 43 12 77 83 68ZM100 312c9-40 41-68 83-68 5 43-12 77-83 68Z"/>
+    </g>
+  </svg>;
+}
+
 export function HeroArtwork() {
-  return <div className="hero-art" aria-hidden="true"/>;
+  return <div className="hero-art" aria-hidden="true">
+    {Array.from({ length: 5 }, (_, index) => <FlowerArtwork key={index}/>)}
+  </div>;
 }

@@ -1,41 +1,77 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { categories } from "@/lib/story-data.mjs";
 import { studentCategories } from "@/lib/student-profiles.mjs";
 import type { Selections, Student, Visit } from "@/lib/visit-types";
 import { createVisit } from "./client";
 import { useStudents } from "./use-students";
-import { CameraScanner, displayCode, Modal, QrCode, readCode } from "./scanning";
-import { BrandMark, HeroArtwork, Icon, IdFigure } from "./visual";
+import { displayCode, QrCode } from "./scanning";
+import { BrandMark, FlowerArtwork, HeroArtwork, Icon, IdFigure } from "./visual";
+import { describeQuizResults, quizCategories, quizQuestions, type QuizOption } from "./id-quiz";
+import { visitorQr } from "@/lib/visitor-qr.mjs";
 
 export const visitorKey = "kakushin:visitor";
 const pendingKey = "kakushin:pending";
 
-const steps = [
-  { label: "IDをつくる", icon: "id" },
-  { label: "学生と出会う", icon: "people" },
-  { label: "小説を仕上げる", icon: "book" }
-];
-
-export function Journey({ step }: { step: number }) {
-  return <ol className="journey" aria-label="体験の流れ">
-    {steps.map(({ label, icon }, index) => (
-      <li key={label} className={index === step ? "journey-active" : index < step ? "journey-done" : ""} aria-current={index === step ? "step" : undefined}>
-        <span className="journey-symbol"><Icon name={index < step ? "check" : icon} size={18}/></span>
-        <span>{label}</span>
-      </li>
-    ))}
-  </ol>;
-}
-
-export function Entrance({ onCreate }: { onCreate: (visit: Visit) => void }) {
+export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visit) => void; remember?: boolean }) {
+  const [screen, setScreen] = useState<"opening" | "name" | "question" | "review">("opening");
+  const [history, setHistory] = useState<{ question: string; picks: Selections }[]>([
+    { question: "motivation-1", picks: {} }
+  ]);
   const [picks, setPicks] = useState<Selections>({});
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   const requestKey = useRef("");
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const count = Object.keys(picks).length;
+  const current = history[history.length - 1];
+  const question = quizQuestions[current.question];
+
+  function updateName(value: string) {
+    requestKey.current = "";
+    if (remember) clearCreation();
+    setFeedback("");
+    setName(value);
+  }
+
+  useEffect(() => {
+    if (screen === "opening") return;
+    window.scrollTo({ top: 0, behavior: "instant" });
+    headingRef.current?.focus({ preventScroll: true });
+  }, [screen, current.question]);
+
+  function answer(option: QuizOption) {
+    const nextPicks = option.result ? { ...current.picks, [question.category]: option.result } : current.picks;
+    requestKey.current = "";
+    if (remember) clearCreation();
+    setFeedback("");
+    if (option.next) {
+      setHistory((previous) => [...previous, { question: option.next, picks: nextPicks }]);
+      return;
+    }
+    const nextCategory = quizCategories[quizCategories.indexOf(question.category) + 1];
+    if (nextCategory) {
+      setHistory((previous) => [...previous, { question: `${nextCategory}-1`, picks: nextPicks }]);
+    } else {
+      setPicks(nextPicks);
+      setScreen("review");
+    }
+  }
+
+  function back() {
+    setFeedback("");
+    if (screen === "review") {
+      setScreen("question");
+    } else if (history.length > 1) {
+      setHistory((previous) => previous.slice(0, -1));
+    } else if (screen === "question") {
+      setScreen("name");
+    } else {
+      setScreen("opening");
+    }
+  }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -44,81 +80,97 @@ export function Entrance({ onCreate }: { onCreate: (visit: Visit) => void }) {
     setFeedback("");
     try {
       if (!requestKey.current) requestKey.current = crypto.randomUUID();
-      localStorage.setItem(pendingKey, JSON.stringify({ selections: picks, name, requestKey: requestKey.current }));
+      if (remember) localStorage.setItem(pendingKey, JSON.stringify({ selections: picks, name, requestKey: requestKey.current }));
       const { visit } = await createVisit(picks, requestKey.current, name);
-      localStorage.setItem(visitorKey, visit.code);
-      localStorage.removeItem(pendingKey);
+      if (remember) {
+        localStorage.setItem(visitorKey, visit.code);
+        localStorage.removeItem(pendingKey);
+      }
       onCreate(visit);
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : "IDをつくれませんでした。");
     } finally { setBusy(false); }
   }
 
-  return <>
+  if (screen === "opening" || screen === "name") return <>
     <section className="hero">
-      <div className="hero-copy">
-        <p className="hero-kicker"><span/>Webデザイン学生展示「克×進」</p>
-        <h1>出会うたび、<br/><em>小説が生まれ変わる</em></h1>
-        <p className="hero-description">受付でIDをつくり、第二章ブースへ。<br className="hero-break"/>
-          学生との出会いから、小さな小説を持ち帰ります。</p>
-      </div>
       <HeroArtwork/>
-    </section>
-    <section className="builder" id="id-builder" aria-labelledby="builder-title">
-      <div className="section-heading">
-        <h2 id="builder-title">あなたのIDをつくる</h2>
-        <p>小説に登場する呼び名と、今のあなたを表す4つの言葉を選んでください。</p>
-      </div>
-      <div className="builder-grid">
-        <aside className="id-preview" aria-label="IDのプレビュー">
-          <div className="id-preview-head"><Icon name="id" size={19}/><h3>あなたのID</h3><span className="id-counter">{count}<span> / 4</span></span></div>
-          <IdFigure picks={picks}/>
-          <dl className="id-words" aria-live="polite">
-            {categories.map(({ id, label, choices }) => (
-              <div key={id}><dt>{label}</dt><dd>{choices.find(([key]) => key === picks[id])?.[1] || "未選択"}</dd></div>
-            ))}
-          </dl>
-        </aside>
-        <form className="builder-form" onSubmit={submit}>
-          <div className="name-field">
-            <label htmlFor="visitor-name">小説に登場する呼び名</label>
-            <input id="visitor-name" type="text" autoComplete="off" value={name} maxLength={16}
-              placeholder="例　遥"
-              disabled={busy} onChange={(event) => {
-                requestKey.current = "";
-                setFeedback("");
-                setName(event.currentTarget.value);
-              }} required/>
-          </div>
-          {categories.map(({ id, label, part, icon, choices }) => (
-            <fieldset key={id} className="choice-group" disabled={busy}>
-              <legend className="sr-only">{label}</legend>
-              <div className="choice-heading">
-                <span className={`choice-icon choice-icon-${id}`}><Icon name={icon} size={20}/></span>
-                <div><h3>{label}</h3><p>{part}</p></div>
-              </div>
-              <div className="choice-options">
-                {choices.map(([key, label, shape]) => <label className="choice" key={key}>
-                  <input type="radio" name={id} value={key} checked={picks[id] === key} onChange={() => {
-                    requestKey.current = "";
-                    setFeedback("");
-                    setPicks((current) => ({ ...current, [id]: key }));
-                  }}/>
-                  <span className="choice-inner"><i aria-hidden="true" className={`shape shape-${shape}`}/>{label}</span>
-                </label>)}
-              </div>
-            </fieldset>
-          ))}
-          <div className="builder-actions">
-            {feedback && <p className="feedback" role="alert">{feedback}</p>}
-            <button className="button button-primary" type="submit" disabled={count !== categories.length || !name.trim() || busy}>
-              <Icon name="spark" size={18}/>{busy ? "IDをつくっています" : "このIDにする"}
-            </button>
-          </div>
-        </form>
+      <div className="hero-copy">
+        <h1 ref={screen === "name" ? headingRef : undefined} tabIndex={screen === "name" ? -1 : undefined}>
+          いくつかの質問から、あなたらしいIDができあがります。<br/>
+          さて、どんなかたちが生まれるでしょうか。</h1>
+        {screen === "opening" ? <button className="hero-start" type="button" onClick={() => {
+          setHistory([{ question: "motivation-1", picks: {} }]);
+          setScreen("name");
+        }}>はじめる</button> : <form className="hero-name-form" onSubmit={(event) => {
+          event.preventDefault();
+          if (name.trim()) setScreen("question");
+        }}>
+          <label className="sr-only" htmlFor="opening-visitor-name">お名前を記入</label>
+          <input id="opening-visitor-name" type="text" autoComplete="off" maxLength={16}
+            placeholder="お名前を記入" value={name} onChange={(event) => updateName(event.currentTarget.value)} required/>
+          <button className="hero-name-next" type="submit" disabled={!name.trim()}>次へ</button>
+          <button className="id-quiz-back" type="button" onClick={back}>← 戻る</button>
+        </form>}
       </div>
     </section>
   </>;
+
+  if (screen === "question") {
+    const categoryIndex = quizCategories.indexOf(question.category);
+    const progress = (categoryIndex + (current.question.endsWith("-1") ? .25 : .75)) * 25;
+    return <section className="id-quiz" aria-labelledby="quiz-title">
+      <div className="id-quiz-inner">
+        <div className="id-quiz-progress" role="progressbar" aria-label="ID作成の進み具合"
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+          <span style={{ width: `${progress}%` }}/>
+        </div>
+        <p className="id-quiz-number">Q{history.length}</p>
+        <h1 id="quiz-title" ref={headingRef} tabIndex={-1}>{question.prompt}</h1>
+        <p className="id-quiz-instruction">直感で「自分に近い」ものを1つ選んでください。</p>
+        <div className="id-quiz-options">
+          {question.options.map((option) => <button key={option.label} type="button" onClick={() => answer(option)}>
+            {option.label}
+          </button>)}
+        </div>
+        <button className="id-quiz-back" type="button" onClick={back}>← 戻る</button>
+      </div>
+    </section>;
+  }
+
+  const results = describeQuizResults(picks);
+  return <section className="id-result" id="id-builder" aria-labelledby="builder-title">
+      <div className="id-result-intro">
+        <div>
+          <p>花言葉</p>
+          <h1 id="builder-title" ref={headingRef} tabIndex={-1}>「{results[0].label}」と<br/>「{results[3].label}」の花</h1>
+        </div>
+        <div className="id-result-about">
+          <h2>あなたは…</h2>
+          <p>{name.trim()}さんは、「{results[0].label}」を原動力に、「{results[1].label}」に興味を持つ人。</p>
+          <p>「{results[2].label}」という行動パターンと、「{results[3].label}」という持ち味が選ばれました。</p>
+        </div>
+      </div>
+      <div className="id-result-diagram">
+        <div className="id-result-flower"><FlowerArtwork picks={picks}/></div>
+        {results.map((result) => <div key={result.id} className={`id-result-trait id-result-trait-${result.id}`}>
+          <span>{result.category}</span>
+          <strong>{result.label}</strong>
+          <p>{result.answer}</p>
+        </div>)}
+      </div>
+      <div className="id-result-confirm">
+        <form className="builder-form" onSubmit={submit}>
+          <div className="builder-actions">
+            {feedback && <p className="feedback" role="alert">{feedback}</p>}
+            <button className="button button-primary" type="submit" disabled={count !== categories.length || !name.trim() || busy}>
+              <Icon name="spark" size={18}/>{busy ? "IDのQRを発行しています" : "IDのQRを発行する"}
+            </button>
+            <button className="id-quiz-back" type="button" disabled={busy} onClick={back}>← 回答に戻る</button>
+          </div>
+        </form>
+      </div>
+    </section>;
 }
 
 export function recoverCreation() {
@@ -172,66 +224,10 @@ function StudentCard({ student }: { student: Student }) {
     </div>
     <div className={student.selections ? "student-pass" : "student-pass student-pass-qr"}>
       {student.selections && <IdFigure picks={student.selections} className="student-figure" student/>}
-      <div className="student-qr"><QrCode query={`/?view=legacy&student=${student.code}`} label={`${student.name}の学生IDのQRコード`}/>
+      <div className="student-qr"><QrCode query={`/?view=students&student=${student.code}`} label={`${student.name}の学生IDのQRコード`}/>
         <span>学生ID <strong>{student.code}</strong></span></div>
     </div>
   </article>;
-}
-
-export function ScanStudent({ visits, students, onScan, onClose }: {
-  visits: Student[]; students: Student[]; onScan: (code: string) => Promise<boolean>; onClose: () => void;
-}) {
-  const [input, setInput] = useState("");
-  const [camera, setCamera] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
-  const inFlight = useRef(false);
-
-  async function scan(text: string) {
-    if (inFlight.current) return;
-    setCamera(false);
-    setStatus("");
-    const code = readCode(text, "student");
-    if (!code) { setStatus("学生のQRコード、または学生IDを確認してください。"); return; }
-    inFlight.current = true;
-    setBusy(true);
-    try {
-      const added = await onScan(code);
-      if (added) onClose();
-      else setStatus("この学生との出会いは、すでに物語に入っています。");
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : "学生IDを読み取れませんでした。");
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
-    }
-  }
-
-  return <Modal title="学生のIDを読み取る" onClose={onClose}>
-    <p className="modal-intro">プレゼンを聞いて、物語に登場させる学生を一人選び、学生ブースのQRコードを読み取ってください。</p>
-    {camera ? <CameraScanner onRead={(text) => void scan(text)} onClose={() => setCamera(false)}/> :
-      <button className="button button-primary full-width" type="button" onClick={() => setCamera(true)} disabled={busy}><Icon name="camera"/>カメラを開く</button>}
-    <form className="code-form" onSubmit={(event) => { event.preventDefault(); void scan(input); }}>
-      <label htmlFor="student-code">学生IDを入力</label>
-      <div className="code-input-row">
-        <input id="student-code" type="text" autoCapitalize="characters" spellCheck={false} autoComplete="off" placeholder="K01"
-          value={input} onChange={(event) => setInput(event.currentTarget.value)} maxLength={12}/>
-        <button className="button button-secondary" disabled={busy || !input.trim()} type="submit">読み取る</button>
-      </div>
-    </form>
-    {status && <p className="feedback" role="status">{status}</p>}
-    <div className="demo-scans">
-      <h3>デモで読み取る</h3>
-      {students.filter((student) => student.selections).map((student) => {
-        const done = visits.some((entry) => entry.code === student.code);
-        return <button className="demo-scan" key={student.code} type="button" disabled={done || busy} onClick={() => void scan(student.code)}>
-          <span className="demo-booth">{student.booth}</span>
-          <span><strong>{student.name}</strong><small>{student.source?.motif}</small></span>
-          {done ? <span className="demo-done"><Icon name="check" size={16}/>訪問済み</span> : <Icon name="scan" size={18}/>}
-        </button>;
-      })}
-    </div>
-  </Modal>;
 }
 
 export function VisitPass({ visit, destination = "booth" }: { visit: Visit; destination?: "booth" | "second" }) {
@@ -239,9 +235,10 @@ export function VisitPass({ visit, destination = "booth" }: { visit: Visit; dest
   return <>
     <div className="finish-pass">
       <IdFigure picks={visit.selections}/>
-      <QrCode query={query} label="来場者IDのQRコード"/>
+      <QrCode query={visitorQr(visit)} label="来場者IDのQRコード" raw/>
     </div>
     <div className="pass-code"><span>受付コード</span><strong>{displayCode(visit.code)}</strong></div>
+    <p>QRコードには呼び名と質問の回答が含まれます。取り扱いにご注意ください。</p>
     <a className="button button-secondary full-width" href={query}><Icon name="window" size={17}/>この端末で{destination === "second" ? "第二章" : "出会いブース"}を開く</a>
   </>;
 }
@@ -249,7 +246,7 @@ export function VisitPass({ visit, destination = "booth" }: { visit: Visit; dest
 export function BlankState({ onRetry, error }: { onRetry: () => void; error: string }) {
   return <section className="blank-state">
     <BrandMark/>
-    <h1>{error ? "物語を開けませんでした" : "物語を開いています"}</h1>
+    <h1>{error ? "IDを開けませんでした" : "IDを開いています"}</h1>
     {error && <><p role="alert">{error}</p><button className="button button-primary" type="button" onClick={onRetry}>もう一度開く</button></>}
   </section>;
 }

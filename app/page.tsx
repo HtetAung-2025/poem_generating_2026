@@ -7,7 +7,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Que
   const query = await searchParams;
   const view = first(query.view);
   return <Exhibition
-    view={view === "students" || view === "booth" || view === "second" || view === "legacy" ? view : "visitor"}
+    view={view === "students" || view === "booth" || view === "second" || view === "legacy" || view === "poem-gallery" ? view : "visitor"}
     studentCode={first(query.student) || ""}
     boothCode={first(query.code) || ""}
   />;
