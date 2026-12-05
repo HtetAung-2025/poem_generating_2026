@@ -83,7 +83,7 @@ export async function updateStudentSelections(request: Request, code: string) {
     headers: { "Content-Type": "application/json", Prefer: "return=representation" },
     body: JSON.stringify({
       data: { ...existing, selections: input.selections, selectionsTemporary: false },
-      ...(changed ? { hanakotaba: null } : {})
+      ...(changed ? { hanakotaba: null, flowers: null } : {})
     })
   }) as { data: Student }[];
   if (!Array.isArray(updated) || !updated[0]) {

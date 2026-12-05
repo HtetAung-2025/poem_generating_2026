@@ -25,13 +25,13 @@ const { createVisit, readVisit, readPoemExperience, createPoemExperience, retire
 const code = "AB23456789";
 const row = {
   id: "11111111-1111-4111-8111-111111111111", code, visitor_name: "遥", selections: JSON.stringify(demoStudents[0].selections),
-  revision: 1, poem_work: null, legacy_poem: null, hanakotaba: "風を受けて歩いてゆく"
+  revision: 1, poem_work: null, legacy_poem: null, hanakotaba: "風を受けて歩いてゆく", flowers: "バラ"
 };
 function studentRows(parsed) {
   const codeFilter = parsed.searchParams.get("code");
   if (!codeFilter) return [];
   const student = students.find((item) => `eq.${item.code}` === codeFilter);
-  return student ? [{ code: student.code, data: temporaryStudent(student), hanakotaba: "光を見つけて笑い合う" }] : [];
+  return student ? [{ code: student.code, data: temporaryStudent(student), hanakotaba: "光を見つけて笑い合う", flowers: "スミレ" }] : [];
 }
 const post = (body) => new Request("https://app.invalid", {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
@@ -88,7 +88,7 @@ test("poem-only migration rejects malformed legacy data without dropping columns
 
 test("new and recovered visitor IDs work with separate local tables", async (t) => {
   const db = new DatabaseSync(":memory:");
-  for (const file of ["0000_visits.sql", "0001_booth_books.sql", "0002_second_chapter.sql", "0003_poem_work.sql", "0004_poem_only.sql", "0005_separate_poems.sql", "0006_rename_id_and_poems.sql", "0007_hanakotaba.sql"]) {
+  for (const file of ["0000_visits.sql", "0001_booth_books.sql", "0002_second_chapter.sql", "0003_poem_work.sql", "0004_poem_only.sql", "0005_separate_poems.sql", "0006_rename_id_and_poems.sql", "0007_hanakotaba.sql", "0008_flowers.sql"]) {
     db.exec(readFileSync(new URL(`../drizzle/${file}`, import.meta.url), "utf8"));
   }
   const env = globalThis.__poemEnv;
@@ -112,16 +112,55 @@ test("new and recovered visitor IDs work with separate local tables", async (t) 
   t.mock.method(globalThis, "fetch", async () => {
     calls++;
     if (calls === 1) return new Response(null, { status: 429 });
-    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ hanakotaba: "風を受けて歩いてゆく" }) }] } }] });
+    const result = calls === 2 ? { hanakotaba: "風を受けて歩いてゆく" } : { flower: "バラ" };
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(result) }] } }] });
   });
   assert.equal((await createVisit(post(input))).status, 503);
   const first = await (await createVisit(post(input))).json();
   const second = await (await createVisit(post(input))).json();
   assert.equal(first.visit.code, second.visit.code);
   assert.equal(first.visit.hanakotaba, "風を受けて歩いてゆく");
-  assert.equal(calls, 2);
+  assert.equal(first.visit.flowers, "バラ");
+  assert.equal(calls, 3);
   assert.equal(db.prepare('SELECT count(*) AS count FROM "ID"').get().count, 1);
   assert.equal((await (await readVisit(first.visit.code)).json()).visit.name, "遥");
+  for (const student of students) {
+    db.prepare("INSERT INTO students (code, data, hanakotaba, flowers) VALUES (?, ?, ?, ?)")
+      .run(student.code, JSON.stringify(temporaryStudent(student)), "光を見つけて笑い合う", "スミレ");
+  }
+  const recommended = await (await readPoemExperience(new Request("https://app.invalid?recommend=1&demo=1"), first.visit.code)).json();
+  assert.equal(recommended.candidates.length, 3);
+  assert.ok(recommended.candidates.every((candidate) => candidate.hanakotaba === "光を見つけて笑い合う"));
+  assert.ok(recommended.candidates.every((candidate) => candidate.flowers === "スミレ"));
+  const selectedCode = recommended.candidates[0].studentCode;
+  db.prepare("UPDATE students SET flowers = NULL WHERE code = ?").run(selectedCode);
+  const regenerated = await (await readPoemExperience(new Request("https://app.invalid?recommend=1&demo=1"), first.visit.code)).json();
+  assert.equal(regenerated.candidates.find((candidate) => candidate.studentCode === selectedCode).flowers, "バラ");
+  assert.equal(db.prepare("SELECT flowers FROM students WHERE code = ?").get(selectedCode).flowers, "バラ");
+  await readPoemExperience(new Request("https://app.invalid?recommend=1&demo=1"), first.visit.code);
+  assert.equal(calls, 4);
+});
+
+test("recommendations expose saved phrases only for matching student profiles", async (t) => {
+  let phraseReads = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === "/rest/v1/ID" || parsed.pathname === "/rest/v1/generated-poems") return Response.json([row]);
+    if (parsed.pathname === "/rest/v1/students") {
+      if (!parsed.searchParams.has("code")) return Response.json([]);
+      const [student] = studentRows(parsed);
+      phraseReads++;
+      if (phraseReads === 2) student.hanakotaba = null;
+      return Response.json([student]);
+    }
+    throw new Error(`Unexpected request: ${parsed.pathname}`);
+  });
+  const response = await readPoemExperience(new Request("https://app.invalid?recommend=1&demo=1"), code);
+  assert.equal(response.status, 200);
+  const { candidates } = await response.json();
+  assert.equal(candidates.length, 3);
+  assert.deepEqual(candidates.map((candidate) => candidate.hanakotaba), ["光を見つけて笑い合う", null, "光を見つけて笑い合う"]);
+  assert.ok(candidates.every((candidate) => candidate.flowers === "スミレ"));
 });
 
 test("Supabase creates visitor IDs in the renamed table", async (t) => {
@@ -193,7 +232,7 @@ test("direct poem generation reserves once, survives concurrent updates, and res
 
 test("concurrent first poem reservations for a new ID generate only once", async (t) => {
   const db = new DatabaseSync(":memory:");
-  for (const file of ["0000_visits.sql", "0001_booth_books.sql", "0002_second_chapter.sql", "0003_poem_work.sql", "0004_poem_only.sql", "0005_separate_poems.sql", "0006_rename_id_and_poems.sql", "0007_hanakotaba.sql"]) {
+  for (const file of ["0000_visits.sql", "0001_booth_books.sql", "0002_second_chapter.sql", "0003_poem_work.sql", "0004_poem_only.sql", "0005_separate_poems.sql", "0006_rename_id_and_poems.sql", "0007_hanakotaba.sql", "0008_flowers.sql"]) {
     db.exec(readFileSync(new URL(`../drizzle/${file}`, import.meta.url), "utf8"));
   }
   db.prepare('INSERT INTO "ID" (id, code, creation_key, selections, visitor_name, hanakotaba) VALUES (?, ?, ?, ?, ?, ?)')
@@ -213,6 +252,10 @@ test("concurrent first poem reservations for a new ID generate only once", async
   let release, started, calls = 0;
   const waiting = new Promise((resolve) => { release = resolve; });
   const called = new Promise((resolve) => { started = resolve; });
+  for (const student of students) {
+    db.prepare("INSERT INTO students (code, data, flowers) VALUES (?, ?, ?)")
+      .run(student.code, JSON.stringify(temporaryStudent(student)), "スミレ");
+  }
   t.mock.method(globalThis, "fetch", async () => {
     calls++; started(); await waiting;
     return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
@@ -222,8 +265,8 @@ test("concurrent first poem reservations for a new ID generate only once", async
   const candidates = (await (await readPoemExperience(new Request("https://app.invalid?recommend=1&demo=1"), code)).json()).candidates;
   const input = { studentCode: candidates[0].studentCode, demo: true };
   const selected = students.find((item) => item.code === input.studentCode);
-  db.prepare("INSERT INTO students (code, data, hanakotaba) VALUES (?, ?, ?)")
-    .run(selected.code, JSON.stringify(temporaryStudent(selected)), "光を見つけて笑い合う");
+  db.prepare("UPDATE students SET hanakotaba = ? WHERE code = ?")
+    .run("光を見つけて笑い合う", selected.code);
   const first = createPoemExperience(post(input), code);
   await called;
   const second = await createPoemExperience(post(input), code);
@@ -236,7 +279,7 @@ test("concurrent first poem reservations for a new ID generate only once", async
 
 test("existing visitor and student phrases are generated once and used with the memory", async (t) => {
   const db = new DatabaseSync(":memory:");
-  for (const file of ["0000_visits.sql", "0001_booth_books.sql", "0002_second_chapter.sql", "0003_poem_work.sql", "0004_poem_only.sql", "0005_separate_poems.sql", "0006_rename_id_and_poems.sql", "0007_hanakotaba.sql"]) {
+  for (const file of ["0000_visits.sql", "0001_booth_books.sql", "0002_second_chapter.sql", "0003_poem_work.sql", "0004_poem_only.sql", "0005_separate_poems.sql", "0006_rename_id_and_poems.sql", "0007_hanakotaba.sql", "0008_flowers.sql"]) {
     db.exec(readFileSync(new URL(`../drizzle/${file}`, import.meta.url), "utf8"));
   }
   db.prepare('INSERT INTO "ID" (id, code, creation_key, selections, visitor_name) VALUES (?, ?, ?, ?, ?)')
@@ -252,6 +295,10 @@ test("existing visitor and student phrases are generated once and used with the 
     env.SUPABASE_URL = SUPABASE_URL; env.SUPABASE_SECRET_KEY = SUPABASE_SECRET_KEY;
     delete env.DB; db.close();
   });
+  for (const student of students) {
+    db.prepare("INSERT INTO students (code, data, flowers) VALUES (?, ?, ?)")
+      .run(student.code, JSON.stringify(temporaryStudent(student)), "スミレ");
+  }
   let phrases = 0, poems = 0;
   t.mock.method(globalThis, "fetch", async (_url, init) => {
     const body = JSON.parse(init.body);
@@ -348,7 +395,8 @@ test("Supabase saves missing visitor and student phrases before generating a poe
         student.hanakotaba = JSON.parse(init.body).hanakotaba;
         return Response.json([{ hanakotaba: student.hanakotaba }]);
       }
-      return Response.json(parsed.searchParams.has("code") && student ? [student] : []);
+      if (!parsed.searchParams.has("code")) return Response.json([]);
+      return Response.json(student ? [student] : studentRows(parsed));
     }
     assert.equal(parsed.pathname, "/rest/v1/generated-poems");
     if (init.method === "POST") {
@@ -362,6 +410,8 @@ test("Supabase saves missing visitor and student phrases before generating a poe
     return Response.json(work ? [work] : []);
   });
   const candidates = (await (await readPoemExperience(new Request("https://app.invalid?recommend=1&demo=1"), code)).json()).candidates;
+  const selected = students.find((item) => item.code === candidates[0].studentCode);
+  student = { code: selected.code, data: temporaryStudent(selected), hanakotaba: null, flowers: "スミレ" };
   const result = await createPoemExperience(post({ studentCode: candidates[0].studentCode, demo: true }), code);
   assert.equal(result.status, 200);
   assert.equal(visitor.hanakotaba, "風を受けて歩いてゆく");
@@ -387,18 +437,15 @@ test("a student answer change during phrase generation cannot save a stale phras
         return Response.json([]);
       }
       if (!parsed.searchParams.has("code")) return Response.json([]);
-      if (!student) {
-        const code = parsed.searchParams.get("code").slice(3);
-        const selected = students.find((item) => item.code === code);
-        student = { code, data: temporaryStudent(selected), hanakotaba: null };
-      }
-      return Response.json([student]);
+      return Response.json(student ? [student] : studentRows(parsed));
     }
     if (init.method === "POST") { work = JSON.parse(init.body); return Response.json([work]); }
     if (init.method === "PATCH") { Object.assign(work, JSON.parse(init.body)); return Response.json([{ visit_id: row.id }]); }
     return Response.json(work ? [work] : []);
   });
   const candidates = (await (await readPoemExperience(new Request("https://app.invalid?recommend=1&demo=1"), code)).json()).candidates;
+  const selected = students.find((item) => item.code === candidates[0].studentCode);
+  student = { code: selected.code, data: temporaryStudent(selected), hanakotaba: null, flowers: "スミレ" };
   const response = await createPoemExperience(post({ studentCode: candidates[0].studentCode, demo: true }), code);
   assert.equal(response.status, 409);
   assert.equal(student.hanakotaba, null);

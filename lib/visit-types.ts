@@ -35,6 +35,7 @@ export type Visit = {
   selections: Selections;
   name: string;
   hanakotaba: string | null;
+  flowers: string | null;
   genre: string;
   genreId: string | null;
   genreDescription: string;

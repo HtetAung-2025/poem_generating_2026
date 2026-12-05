@@ -12,7 +12,7 @@ import { Entrance, VisitPass } from "./experience-parts";
 
 type Candidate = {
   studentCode: string; studentName: string; selections: Record<string, string>;
-  temporary: boolean; reason: string; profileIntroduction: string;
+  temporary: boolean; reason: string; profileIntroduction: string; hanakotaba: string | null; flowers: string;
 };
 const memorySuggestions = [
   "誰かと一緒に笑った時間",
@@ -448,6 +448,17 @@ function PoemFlower({ picks, student = false }: { picks: Record<string, string>;
   return valid ? <FlowerArtwork picks={picks} student={student}/> : <IdFigure picks={picks} student={student}/>;
 }
 
+export function StudentCandidate({ item, selected, onSelect }: {
+  item: Candidate; selected: boolean; onSelect: () => void;
+}) {
+  return <label className={`poem-candidate${selected ? " is-selected" : ""}`}>
+    <input type="radio" name="poem-student" value={item.studentCode} checked={selected} onChange={onSelect}/>
+    <span className="poem-candidate-flower"><PoemFlower picks={item.selections} student/></span>
+    <strong>{item.studentName}</strong><span>花：{item.flowers}</span><span>{item.hanakotaba || "花言葉は準備中です"}</span>
+    {item.temporary && <small>仮のプロフィール</small>}
+  </label>;
+}
+
 function PoemPerson({ name, picks, description, student = false }: {
   name: string; picks: Record<string, string>; description: string; student?: boolean;
 }) {
@@ -607,6 +618,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       <div className="poem-explanation-person"><div className="poem-large-flower"><PoemFlower picks={visit.selections}/></div>
         <strong>{visit.name}さん</strong><p>{visitorDescription}</p></div>
       <div className="poem-explanation-copy"><h1>あなたの個性と<br/>異なる学生と出会って<br/>詩を作りませんか？</h1>
+        <p>花が未登録の場合、学生の回答をGeminiに送信して花を選びます。</p>
         <label className="poem-demo"><input type="checkbox" checked={demo} disabled={busy}
           onChange={(event) => setDemo(event.currentTarget.checked)}/> デモモード：仮の学生を含める</label>
         <button className="poem-next" type="button" disabled={busy}
@@ -620,14 +632,8 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
     {stage === "students" && <section className="poem-students">
       <h1>あなたの個性から、思いがけない出会いへ。</h1>
       <p>あなたとは異なる個性をもつ学生たちです。<br/>組み合わせる相手によって、生まれる詩も変わります。</p>
-      <div className="poem-candidates">{candidates.map((item) => <label key={item.studentCode}
-        className={`poem-candidate${selected === item.studentCode ? " is-selected" : ""}`}>
-        <input type="radio" name="poem-student" value={item.studentCode} checked={selected === item.studentCode}
-          onChange={() => setSelected(item.studentCode)}/>
-        <span className="poem-candidate-flower"><PoemFlower picks={item.selections} student/></span>
-        <strong>{item.studentName}</strong><span>{item.profileIntroduction}</span>
-        {item.temporary && <small>仮のプロフィール</small>}
-      </label>)}</div>
+      <div className="poem-candidates">{candidates.map((item) => <StudentCandidate key={item.studentCode}
+        item={item} selected={selected === item.studentCode} onSelect={() => setSelected(item.studentCode)}/>)}</div>
       <button className="poem-main-button" type="button" disabled={!selected} onClick={() => { setError(""); setStage("memory"); }}>
         この学生との詩をつくる</button>
       <button className="text-button" type="button" onClick={() => setStage("explanation")}>← 戻る</button>

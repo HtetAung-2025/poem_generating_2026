@@ -147,12 +147,13 @@ test("staff can replace temporary PDF answers with actual student answers", asyn
   globalThis.__chapterTestEnv.STUDENT_ADMIN_PASSWORD = password;
   t.after(() => { delete globalThis.__chapterTestEnv.STUDENT_ADMIN_PASSWORD; });
   const current = temporaryStudent(students[3]);
-  let saved, savedPhrase;
+  let saved, savedPhrase, savedFlower;
   t.mock.method(globalThis, "fetch", async (_url, init = {}) => {
     if (init.method === "PATCH") {
       const body = JSON.parse(init.body);
       saved = body.data;
       savedPhrase = body.hanakotaba;
+      savedFlower = body.flowers;
       return Response.json([{ data: saved }]);
     }
     return Response.json([{ data: current }]);
@@ -167,6 +168,7 @@ test("staff can replace temporary PDF answers with actual student answers", asyn
   assert.deepEqual(saved.selections, profiles[0].selections);
   assert.equal(saved.selectionsTemporary, false);
   assert.equal(savedPhrase, null);
+  assert.equal(savedFlower, null);
   assert.equal(saved.source, undefined);
 });
 
@@ -181,6 +183,29 @@ test("empty or non-JSON server errors are shown without a JSON parser exception"
   );
   t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 500 }));
   await assert.rejects(ui.exports.chapterRequest("/api/test"), /HTTP 500/u);
+});
+
+test("student recommendation card shows the name and saved flower phrase", async () => {
+  const uiBundle = await build({
+    entryPoints: [new URL("../app/second-chapter.tsx", import.meta.url).pathname],
+    bundle: true, platform: "node", format: "cjs", packages: "external", write: false,
+  });
+  const ui = { exports: {} };
+  const require = createRequire(import.meta.url);
+  new Function("module", "exports", "require", uiBundle.outputFiles[0].text)(ui, ui.exports, require);
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const item = { studentCode: "K42", studentName: "学生42", selections: profiles[0].selections,
+    temporary: true, profileIntroduction: "以前の説明", hanakotaba: "心の奥にそっと耳を澄ます", flowers: "スミレ" };
+  const render = (candidate) => renderToStaticMarkup(React.createElement(ui.exports.StudentCandidate,
+    { item: candidate, selected: false, onSelect: () => {} }));
+  const html = render(item);
+  assert.match(html, /学生42/u);
+  assert.match(html, /心の奥にそっと耳を澄ます/u);
+  assert.match(html, /花：スミレ/u);
+  assert.match(html, /仮のプロフィール/u);
+  assert.doesNotMatch(html, /以前の説明/u);
+  assert.match(render({ ...item, hanakotaba: null }), /花言葉は準備中です/u);
 });
 
 test("receipt renders the cover, title and four story sections in reading order", async () => {

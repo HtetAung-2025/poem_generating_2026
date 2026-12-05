@@ -86,6 +86,7 @@ export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visi
       if (remember) localStorage.setItem(pendingKey, JSON.stringify({ selections, name, requestKey: requestKey.current }));
       const { visit } = await createVisit(selections, requestKey.current, name);
       if (!visit.hanakotaba) throw new Error("花言葉を確認できませんでした。もう一度お試しください。");
+      if (!visit.flowers) throw new Error("花を確認できませんでした。もう一度お試しください。");
       setCreatedVisit(visit);
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : "IDをつくれませんでした。");
@@ -119,7 +120,7 @@ export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visi
           <label className="sr-only" htmlFor="opening-visitor-name">お名前を記入</label>
           <input id="opening-visitor-name" type="text" autoComplete="off" maxLength={16}
             placeholder="お名前を記入" value={name} onChange={(event) => updateName(event.currentTarget.value)} required/>
-          <p>質問の回答は花言葉の作成のためGeminiに送信されます。</p>
+          <p>質問の回答は花と花言葉の作成のためGeminiに送信されます。</p>
           <button className="hero-name-next" type="submit" disabled={!name.trim()}>次へ</button>
           <button className="id-quiz-back" type="button" onClick={back}>← 戻る</button>
         </form>}
@@ -155,6 +156,7 @@ export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visi
         <div>
           <p>花言葉</p>
           <h1 id="builder-title" ref={headingRef} tabIndex={-1}>{createdVisit?.hanakotaba?.replace("、", "、\n") || (busy ? "花言葉を作っています…" : "花言葉を作れませんでした")}</h1>
+          {createdVisit?.flowers && <p>あなたの花：{createdVisit.flowers}</p>}
         </div>
         <div className="id-result-about">
           <h2>あなたは…</h2>
@@ -174,7 +176,7 @@ export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visi
         <form className="builder-form" onSubmit={submit}>
           <div className="builder-actions">
             {feedback && <p className="feedback" role="alert">{feedback}</p>}
-            {feedback && <button className="button button-secondary" type="button" disabled={busy} onClick={() => void prepare(picks)}>花言葉をもう一度作る</button>}
+            {feedback && <button className="button button-secondary" type="button" disabled={busy} onClick={() => void prepare(picks)}>花と花言葉をもう一度作る</button>}
             <button className="button button-primary" type="submit" disabled={count !== categories.length || !name.trim() || busy || !createdVisit}>
               <Icon name="spark" size={18}/>{busy ? "花言葉を作っています" : "IDのQRを発行する"}
             </button>

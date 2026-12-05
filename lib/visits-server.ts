@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { genreBackgroundUrls } from "./genre-background.mjs";
-import { GeminiStoryError, generateGeminiStory, generateHanakotaba } from "./gemini-story.mjs";
+import { GeminiStoryError, generateFlower, generateGeminiStory, generateHanakotaba } from "./gemini-story.mjs";
 import { secondChapterCandidates, temporaryStudent } from "./second-chapter.mjs";
 import { getSupabaseConfig } from "./supabase";
 import { SupabaseRequestError, encodeStoragePath, supabaseJson } from "./supabase-rest.mjs";
@@ -55,6 +55,7 @@ type VisitRow = {
   revision: number;
   visitor_name: string;
   hanakotaba: string | null;
+  flowers: string | null;
   poem_work: string | null;
   legacy_poem: string | null;
   poem_exists: boolean;
@@ -180,45 +181,47 @@ function present(row: VisitRow): Visit {
     selections: JSON.parse(row.selections),
     name: row.visitor_name,
     hanakotaba: row.hanakotaba,
+    flowers: row.flowers,
     genre: "", genreId: null, genreDescription: "", original: null, drafts: [],
     encounters: [], story: null, final: null, imageStatus: "idle",
     imageMessage: null, imageRetryable: false, imageUrl: null
   };
 }
 
-async function ensureVisitorHanakotaba(row: VisitRow) {
-  if (!Object.hasOwn(row, "hanakotaba")) throw new Error("Missing hanakotaba database migration.");
-  if (row.hanakotaba) return row.hanakotaba;
-  const phrase = await generateHanakotaba({
+async function ensureVisitorField(row: VisitRow, field: "hanakotaba" | "flowers") {
+  if (!Object.hasOwn(row, field)) throw new Error(`Missing ${field} database migration.`);
+  if (row[field]) return row[field];
+  const value = await (field === "hanakotaba" ? generateHanakotaba : generateFlower)({
     ...geminiStoryConfig(), selections: JSON.parse(row.selections) as Record<string, string>
   });
   if (getSupabaseConfig()) {
     const { url, key } = supabase();
-    const query = new URLSearchParams({ select: "hanakotaba", id: `eq.${row.id}`, hanakotaba: "is.null" });
+    const query = new URLSearchParams({ select: field, id: `eq.${row.id}`, [field]: "is.null" });
     const result = await supabaseJson(url, key, `/rest/v1/ID?${query}`, {
       method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=representation" },
-      body: JSON.stringify({ hanakotaba: phrase })
-    }) as { hanakotaba: string }[];
-    if (!Array.isArray(result)) throw new Error("Supabase returned an invalid flower phrase update.");
-    if (result[0]) return result[0].hanakotaba;
+      body: JSON.stringify({ [field]: value })
+    }) as Record<typeof field, string>[];
+    if (!Array.isArray(result)) throw new Error("Supabase returned an invalid visitor update.");
+    if (result[0]) return result[0][field];
   } else {
-    const result = await db().prepare('UPDATE "ID" SET hanakotaba = ? WHERE id = ? AND hanakotaba IS NULL')
-      .bind(phrase, row.id).run();
-    if (result.meta.changes) return phrase;
+    const result = await db().prepare(`UPDATE "ID" SET ${field} = ? WHERE id = ? AND ${field} IS NULL`)
+      .bind(value, row.id).run();
+    if (result.meta.changes) return value;
   }
   const latest = await lookup(row.code);
-  if (!latest?.hanakotaba) throw new Error("Could not save visitor flower phrase.");
-  return latest.hanakotaba;
+  if (!latest?.[field]) throw new Error(`Could not save visitor ${field}.`);
+  return latest[field];
 }
 
 async function presentCreatedVisit(row: VisitRow) {
   try {
-    const hanakotaba = await ensureVisitorHanakotaba(row);
-    return json({ visit: present({ ...row, hanakotaba }) }, 201);
+    const hanakotaba = await ensureVisitorField(row, "hanakotaba");
+    const flowers = await ensureVisitorField(row, "flowers");
+    return json({ visit: present({ ...row, hanakotaba, flowers }) }, 201);
   } catch (error) {
     if (!(error instanceof GeminiStoryError)) throw error;
-    console.error("hanakotaba_generation_failed", { status: error.status, reason: error.message });
-    return problem("花言葉を作成できませんでした。もう一度お試しください。", 503);
+    console.error("visitor_flower_generation_failed", { status: error.status, reason: error.message });
+    return problem("花または花言葉を作成できませんでした。もう一度お試しください。", 503);
   }
 }
 
@@ -327,14 +330,29 @@ async function recommendedStudents(row: VisitRow, code: string, includeTemporary
   return candidates;
 }
 
-type StudentPhraseRow = { code: string; data: Student; hanakotaba: string | null };
+type StudentPhraseRow = { code: string; data: Student; hanakotaba: string | null; flowers: string | null };
 
-async function ensureStudentHanakotaba(work: PoemWork) {
+async function savedStudentHanakotaba(code: string, selections: Record<string, string>) {
+  let row: StudentPhraseRow | null;
+  if (getSupabaseConfig()) {
+    const query = new URLSearchParams({ select: "code,data,hanakotaba,flowers", code: `eq.${code}`, limit: "1" });
+    row = (await supabaseRows<StudentPhraseRow>("students", query))[0] ?? null;
+  } else {
+    const saved = await db().prepare("SELECT code, data, hanakotaba, flowers FROM students WHERE code = ?")
+      .bind(code).first<{ code: string; data: string; hanakotaba: string | null; flowers: string | null }>();
+    row = saved ? { ...saved, data: JSON.parse(saved.data) as Student } : null;
+  }
+  if (!row?.data.selections ||
+      Object.entries(selections).some(([id, value]) => row.data.selections?.[id] !== value)) return null;
+  return { hanakotaba: row.hanakotaba, flowers: row.flowers };
+}
+
+async function ensureStudentField(work: Pick<PoemWork, "studentCode" | "studentSelections" | "temporary">, field: "hanakotaba" | "flowers") {
   const selected = students.find((student) => student.code === work.studentCode);
   const config = getSupabaseConfig();
   let row: StudentPhraseRow | null;
   if (config) {
-    const query = new URLSearchParams({ select: "code,data,hanakotaba", code: `eq.${work.studentCode}`, limit: "1" });
+    const query = new URLSearchParams({ select: "code,data,hanakotaba,flowers", code: `eq.${work.studentCode}`, limit: "1" });
     row = (await supabaseRows<StudentPhraseRow>("students", query))[0] ?? null;
     if (!row && work.temporary) {
       if (!selected) throw new Error("Temporary student is not registered.");
@@ -349,13 +367,13 @@ async function ensureStudentHanakotaba(work: PoemWork) {
     if (!selected) throw new Error("Temporary student is not registered.");
     const data = JSON.stringify(temporaryStudent(selected));
     await db().prepare("INSERT OR IGNORE INTO students (code, data) VALUES (?, ?)").bind(work.studentCode, data).run();
-    let saved = await db().prepare("SELECT code, data, hanakotaba FROM students WHERE code = ?")
-      .bind(work.studentCode).first<{ code: string; data: string; hanakotaba: string | null }>();
+    let saved = await db().prepare("SELECT code, data, hanakotaba, flowers FROM students WHERE code = ?")
+      .bind(work.studentCode).first<{ code: string; data: string; hanakotaba: string | null; flowers: string | null }>();
     if (saved && saved.data !== data) {
-      await db().prepare("UPDATE students SET data = ?, hanakotaba = NULL WHERE code = ? AND data = ?")
+      await db().prepare("UPDATE students SET data = ?, hanakotaba = NULL, flowers = NULL WHERE code = ? AND data = ?")
         .bind(data, work.studentCode, saved.data).run();
-      saved = await db().prepare("SELECT code, data, hanakotaba FROM students WHERE code = ?")
-        .bind(work.studentCode).first<{ code: string; data: string; hanakotaba: string | null }>();
+      saved = await db().prepare("SELECT code, data, hanakotaba, flowers FROM students WHERE code = ?")
+        .bind(work.studentCode).first<{ code: string; data: string; hanakotaba: string | null; flowers: string | null }>();
     }
     row = saved ? { ...saved, data: JSON.parse(saved.data) as Student } : null;
   }
@@ -363,30 +381,32 @@ async function ensureStudentHanakotaba(work: PoemWork) {
       Object.entries(work.studentSelections).some(([id, value]) => row?.data.selections?.[id] !== value)) {
     throw new GeminiStoryError(409, "Student profile changed.");
   }
-  if (!Object.hasOwn(row, "hanakotaba")) throw new Error("Missing student hanakotaba database migration.");
-  if (row.hanakotaba) return row.hanakotaba;
-  const phrase = await generateHanakotaba({ ...geminiStoryConfig(), selections: work.studentSelections });
+  if (!Object.hasOwn(row, field)) throw new Error(`Missing student ${field} database migration.`);
+  if (row[field]) return row[field];
+  const value = await (field === "hanakotaba" ? generateHanakotaba : generateFlower)({
+    ...geminiStoryConfig(), selections: work.studentSelections
+  });
   if (config) {
     const query = new URLSearchParams({
-      select: "hanakotaba", code: `eq.${row.code}`, data: `eq.${JSON.stringify(row.data)}`, hanakotaba: "is.null"
+      select: field, code: `eq.${row.code}`, data: `eq.${JSON.stringify(row.data)}`, [field]: "is.null"
     });
     const result = await supabaseJson(config.url, config.key, `/rest/v1/students?${query}`, {
       method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=representation" },
-      body: JSON.stringify({ hanakotaba: phrase })
-    }) as { hanakotaba: string }[];
-    if (!Array.isArray(result)) throw new Error("Supabase returned an invalid student phrase update.");
-    if (result[0]) return result[0].hanakotaba;
+      body: JSON.stringify({ [field]: value })
+    }) as Record<typeof field, string>[];
+    if (!Array.isArray(result)) throw new Error("Supabase returned an invalid student update.");
+    if (result[0]) return result[0][field];
     const current = (await supabaseRows<StudentPhraseRow>("students", new URLSearchParams({
-      select: "code,data,hanakotaba", code: `eq.${row.code}`, limit: "1"
+      select: "code,data,hanakotaba,flowers", code: `eq.${row.code}`, limit: "1"
     })))[0];
-    if (current?.hanakotaba && JSON.stringify(current.data) === JSON.stringify(row.data)) return current.hanakotaba;
+    if (current?.[field] && JSON.stringify(current.data) === JSON.stringify(row.data)) return current[field];
   } else {
-    const updated = await db().prepare("UPDATE students SET hanakotaba = ? WHERE code = ? AND data = ? AND hanakotaba IS NULL")
-      .bind(phrase, row.code, JSON.stringify(row.data)).run();
-    if (updated.meta.changes) return phrase;
-    const current = await db().prepare("SELECT data, hanakotaba FROM students WHERE code = ?")
-      .bind(row.code).first<{ data: string; hanakotaba: string | null }>();
-    if (current?.hanakotaba && current.data === JSON.stringify(row.data)) return current.hanakotaba;
+    const updated = await db().prepare(`UPDATE students SET ${field} = ? WHERE code = ? AND data = ? AND ${field} IS NULL`)
+      .bind(value, row.code, JSON.stringify(row.data)).run();
+    if (updated.meta.changes) return value;
+    const current = await db().prepare(`SELECT data, ${field} FROM students WHERE code = ?`)
+      .bind(row.code).first<{ data: string } & Record<typeof field, string | null>>();
+    if (current?.[field] && current.data === JSON.stringify(row.data)) return current[field];
   }
   throw new GeminiStoryError(409, "Student profile changed.");
 }
@@ -447,8 +467,22 @@ export async function readPoemExperience(request: Request, code: string) {
   if (params.get("recommend") === "1") {
     const candidates = await recommendedStudents(row, code, params.get("demo") === "1");
     if (!candidates) return problem("思考・行動パターンと持ち味が異なる学生が3人未満です。デモモードを使うか、スタッフに学生情報の登録を依頼してください。", 409);
-    return json({ candidates: candidates.map(({ studentCode, studentName, selections, temporary, reason, profileIntroduction }) =>
-      ({ studentCode, studentName, selections, temporary, reason, profileIntroduction })) });
+    try {
+      return json({ candidates: await Promise.all(candidates.map(async ({ studentCode, studentName, selections, temporary, reason, profileIntroduction }) => {
+        const saved = await savedStudentHanakotaba(studentCode, selections);
+        const flowers = saved?.flowers ?? await ensureStudentField(
+          { studentCode, studentSelections: selections, temporary }, "flowers"
+        );
+        return { studentCode, studentName, selections, temporary, reason, profileIntroduction,
+          hanakotaba: saved?.hanakotaba ?? null, flowers };
+      })) });
+    } catch (error) {
+      if (!(error instanceof GeminiStoryError)) throw error;
+      console.error("student_flower_generation_failed", { status: error.status, reason: error.message });
+      return problem(error.status === 409
+        ? "学生のプロフィールが更新されました。もう一度お試しください。"
+        : "学生の花を作成できませんでした。もう一度お試しください。", error.status === 409 ? 409 : 503);
+    }
   }
   return json({ visit: present(row), poem: row.poem_work ? presentPoemWork(JSON.parse(row.poem_work) as PoemWork) : null });
 }
@@ -495,8 +529,8 @@ export async function createPoemExperience(request: Request, code: string) {
   let generated: { title: string; text: string };
   let generatingPhrase = true;
   try {
-    const visitorHanakotaba = await ensureVisitorHanakotaba(row);
-    const studentHanakotaba = await ensureStudentHanakotaba(work);
+    const visitorHanakotaba = await ensureVisitorField(row, "hanakotaba");
+    const studentHanakotaba = await ensureStudentField(work, "hanakotaba");
     generatingPhrase = false;
     const result = await generateGeminiStory({
       ...geminiStoryConfig(), stage: "poem", visitorName: row.visitor_name,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { GeminiStoryError, generateGeminiPoemTitle, generateGeminiStory, generateHanakotaba } from "../lib/gemini-story.mjs";
+import { GeminiStoryError, generateFlower, generateGeminiPoemTitle, generateGeminiStory, generateHanakotaba } from "../lib/gemini-story.mjs";
+import { backfillFlowers } from "../lib/flower-backfill.mjs";
 
 const phrases = { visitorHanakotaba: "風を受けて歩いてゆく", studentHanakotaba: "光を見つけて笑い合う" };
 const selections = { motivation: "inquiry", interest: "story", action: "observant", quality: "insight" };
@@ -175,4 +176,29 @@ test("flower phrase enforces the 8–13 character boundaries", async (t) => {
   assert.equal(await generateHanakotaba({ apiKey: "test-key", selections }), value);
   value = "あ".repeat(14);
   await assert.rejects(generateHanakotaba({ apiKey: "test-key", selections }), GeminiStoryError);
+});
+
+test("flower generation uses all four answers and rejects names outside its real-flower list", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    const request = JSON.parse(init.body);
+    for (const label of ["原動力: 探究", "興味・関心: 背景・成り立ち", "思考・行動パターン: 慎重", "持ち味: 柔軟"]) {
+      assert.ok(request.contents[0].parts[0].text.includes(label));
+    }
+    const flower = calls++ === 0 ? "架空の花" : "バラ";
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ flower }) }] } }] });
+  });
+  assert.equal(await generateFlower({ apiKey: "test-key", selections }), "バラ");
+  assert.equal(calls, 2);
+});
+
+test("flower backfill stops on concurrent updates and never saves subsequent records", async () => {
+  const saved = [];
+  await assert.rejects(backfillFlowers({
+    rows: [{ selections }, { selections }, { selections }],
+    selectionsFor: (row) => row.selections,
+    generate: async () => "バラ",
+    save: async (row, flower) => { saved.push([row, flower]); return saved.length === 1; }
+  }), /Record changed; stopped after 1 updates/u);
+  assert.equal(saved.length, 2);
 });
