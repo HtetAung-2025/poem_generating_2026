@@ -139,6 +139,7 @@ test("flower phrase uses all four labels and retries output outside 8–13 chara
     for (const label of ["原動力: 探究", "興味・関心: 背景・成り立ち", "思考・行動パターン: 慎重", "持ち味: 柔軟"]) {
       assert.ok(prompt.includes(label));
     }
+    if (calls === 1) assert.match(prompt, /前回の花言葉は3文字で条件外でした/u);
     const hanakotaba = calls++ === 0 ? "短すぎ" : "風を受けて歩いてゆく";
     return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ hanakotaba }) }] } }] });
   });
@@ -149,7 +150,19 @@ test("flower phrase uses all four labels and retries output outside 8–13 chara
 test("flower phrase rejects repeated invalid responses", async (t) => {
   mockGemini(t, { hanakotaba: "「風を受けて歩いてゆく」" });
   await assert.rejects(generateHanakotaba({ apiKey: "test-key", selections }),
-    (error) => error instanceof GeminiStoryError && error.status === 502);
+    (error) => error instanceof GeminiStoryError && error.status === 502 && error.message.endsWith("(disallowed characters)."));
+});
+
+test("flower phrase retries missing JSON with specific feedback without logging content", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    const prompt = JSON.parse(init.body).contents[0].parts[0].text;
+    if (calls++ === 1) assert.match(prompt, /前回は指定されたJSON形式/u);
+    return Response.json({ candidates: [{ content: { parts: [{ text: "{}" }] } }] });
+  });
+  await assert.rejects(generateHanakotaba({ apiKey: "test-key", selections }),
+    (error) => error instanceof GeminiStoryError && error.message.endsWith("(missing or invalid JSON phrase)."));
+  assert.equal(calls, 2);
 });
 
 test("flower phrase enforces the 8–13 character boundaries", async (t) => {
