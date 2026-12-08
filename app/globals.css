@@ -202,6 +202,13 @@
 .poem-result-body h1 { writing-mode: vertical-rl; font-size: clamp(2rem, 4vw, 3.5rem); letter-spacing: .15em; flex: none; }
 .poem-vertical { display: flex; flex-direction: row-reverse; align-items: flex-start; gap: clamp(20px, 3vw, 45px); }
 .poem-vertical p { writing-mode: vertical-rl; font-size: clamp(1.25rem, 2.3vw, 2rem); line-height: 1.6; letter-spacing: .08em; }
+@media (prefers-reduced-motion: no-preference) {
+  .poem-result-body h1, .poem-vertical p { animation: poem-reveal 800ms ease-out backwards; }
+  @keyframes poem-reveal {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
 .poem-result-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; margin-top: 30px; }
 .poem-experience > .feedback { max-width: 850px; margin: 24px auto; }
 .poem-gallery { max-width: 1200px; min-height: 65vh; margin: 0 auto; padding: 48px 24px 72px; }
@@ -254,15 +261,26 @@
 
 :root {
   color-scheme: light;
-  --paper: #faf9f5;
-  --surface: #fffefa;
-  --ink: #211936;
-  --muted: #5b5568;
-  --purple: #4627c7;
-  --purple-deep: #38209e;
-  --lilac: #eee9fb;
-  --line: #e5dfdf;
-  --line-purple: #dcd2f1;
+  --paper: #FDFAF4;
+  --surface: #FFFFFF;
+  --ink: #1A1A1A;
+  --muted: #6B6B6B;
+  --purple: #E8836B;
+  --purple-deep: #C8614F;
+  --lilac: #F9EAE5;
+  --line: #E5DFD3;
+  --line-purple: #E5DFD3;
+  --gold: #C7B893;
+  --visitor-flower: #E8836B;
+  --visitor-flower-light: #F2A65A;
+  --student-a: #8B7BB8;
+  --student-b: #3E7F86;
+  --student-b-light: #5B8FB9;
+  --student-c: #6FA287;
+  --axis-drive: #E8836B;
+  --axis-interest: #3E7F86;
+  --axis-pattern: #8B7BB8;
+  --axis-strength: #6FA287;
   --sans: "Exhibition Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", system-ui, sans-serif;
   --serif: "Exhibition Serif", "Hiragino Mincho ProN", "Yu Mincho", serif;
   --max: 1144px;
@@ -294,16 +312,11 @@ button, a, input, summary { -webkit-tap-highlight-color: transparent; }
 .brand { display: inline-flex; gap: 11px; align-items: center; flex: none; font-weight: 700; font-size: 1.43rem; letter-spacing: .015em; }
 .brand > span > span { color: var(--purple); margin: 0 .12em; font-size: .85em; }
 .brand-mark {
-  display: grid; position: relative; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
-  gap: 3px; padding: 7px; place-items: center; flex: none; width: 39px; height: 39px;
-  border-radius: 9px; background: var(--purple);
+  display: grid; position: relative; padding: 7px; place-items: center; flex: none; width: 39px; height: 39px;
+  border-radius: 9px; color: var(--visitor-flower);
 }
-.brand-mark i { width: 100%; height: 100%; background: #faf7ef; }
-.brand-mark i:nth-child(1) { border-radius: 50%; }
-.brand-mark i:nth-child(2) { background: #cdbdff; }
-.brand-mark i:nth-child(3) { border-radius: 100px 100px 0 0; background: #cdbdff; }
-.brand-mark i:nth-child(4) { background: #ffab8d; clip-path: polygon(50% 0, 65% 36%, 100% 50%, 65% 64%, 50% 100%, 35% 64%, 0 50%, 35% 36%); }
-.brand-mark-small { width: 27px; height: 27px; border-radius: 6px; padding: 5px; gap: 2px; }
+.brand-mark svg { display: block; width: 100%; height: 100%; }
+.brand-mark-small { width: 27px; height: 27px; border-radius: 6px; padding: 5px; }
 
 .site-nav { display: flex; align-items: stretch; align-self: stretch; gap: 33px; }
 .site-nav a {
@@ -347,10 +360,21 @@ button, a, input, summary { -webkit-tap-highlight-color: transparent; }
 .hero-name-next:hover:not(:disabled) { background: #eee; }
 .hero-name-next:disabled { color: #777; background: #f2f2f2; }
 .hero-art {
-  display: flex; justify-content: center; gap: clamp(45px, 6vw, 70px);
-  width: max-content; margin: 0 0 clamp(42px, 6vw, 65px); position: relative; left: 50%; transform: translateX(-50%);
+  margin-bottom: clamp(42px, 6vw, 65px);
+}
+.hero-art-track {
+  display: flex; width: max-content; position: relative; left: 50%;
+  transform: translateX(-25%); animation: hero-art-slide 25s linear infinite;
+}
+.hero-art-group {
+  display: grid; grid-template-columns: repeat(5, 1fr); justify-items: center;
+  width: max(100vw, calc(5 * (clamp(140px, 18vw, 200px) + clamp(45px, 6vw, 70px))));
 }
 .hero-art svg { display: block; flex: none; width: clamp(140px, 18vw, 200px); height: auto; }
+@keyframes hero-art-slide {
+  from { transform: translateX(-25%); }
+  to { transform: translateX(-75%); }
+}
 
 .journey { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .journey li {
@@ -758,7 +782,8 @@ button, a, input, summary { -webkit-tap-highlight-color: transparent; }
 .qr-frame { display: grid; place-items: center; width: min(100%, 176px); aspect-ratio: 1; background: white; color: var(--purple-deep); border: 1px solid var(--line-purple); border-radius: 8px; overflow: hidden; }
 .qr-frame img { display: block; width: 100%; height: auto; }
 .finish-pass { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; align-items: stretch; }
-.finish-pass .id-figure { min-height: 120px; --glyph-size: clamp(78px, 30vw, 126px); }
+.finish-pass-flower { min-height: 120px; aspect-ratio: 1; color: var(--visitor-flower); }
+.finish-pass-flower svg { width: 55%; height: 75%; }
 .finish-pass .qr-frame { width: 100%; }
 .pass-code { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0 13px; color: var(--muted); }
 .pass-code span { font-size: .9rem; }
@@ -1163,7 +1188,7 @@ button.book-spine-face:focus-visible { outline-offset: -4px; }
   .site-header-inner, .site-main, .site-footer > div { width: calc(100% - 36px); }
   .site-header-inner { min-height: 61px; gap: 11px; }
   .brand { gap: 6px; font-size: 1.05rem; }
-  .brand-mark { width: 31px; height: 31px; padding: 6px; gap: 2px; border-radius: 7px; }
+  .brand-mark { width: 31px; height: 31px; padding: 6px; border-radius: 7px; }
   .brand-mark-small { width: 25px; height: 25px; padding: 5px; border-radius: 5px; }
   .site-nav { gap: clamp(9px, 2.3vw, 21px); }
   .site-nav a { padding-inline: 0; font-size: .79rem; letter-spacing: -.04em; }
@@ -1207,7 +1232,7 @@ button.book-spine-face:focus-visible { outline-offset: -4px; }
   .hero-start { min-height: 60px; margin-top: 28px; font-size: 1.25rem; }
   .hero-name-form { margin-top: 28px; }
   .hero-name-form input { min-height: 60px; font-size: 1.25rem; }
-  .hero-art { gap: 45px; margin-bottom: 36px; }
+  .hero-art { margin-bottom: 36px; }
   .id-quiz { min-height: calc(100vh - 61px); padding: 35px 20px 40px; }
   .id-quiz-number { margin: 24px 0 45px; font-size: 1.4rem; }
   .id-quiz h1 { margin-bottom: 25px; }
@@ -1289,6 +1314,7 @@ button.book-spine-face:focus-visible { outline-offset: -4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  .hero-art-track { animation: none; }
 }
 .student-admin { max-width: 860px; padding-bottom: 48px; }
 .student-admin-login { max-width: 520px; padding: 22px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
@@ -1298,4 +1324,562 @@ button.book-spine-face:focus-visible { outline-offset: -4px; }
 @media (max-width: 560px) {
   .student-admin-toolbar { align-items: stretch; flex-direction: column; }
   .student-admin-toolbar .text-button { align-self: flex-start; }
+}
+
+.site-header { background: var(--paper); }
+.brand > span > span { color: var(--gold); }
+.site-main { --max: 1320px; }
+.hero {
+  margin-bottom: 0;
+  padding: clamp(32px, 5vw, 58px) 0 clamp(44px, 7vw, 76px);
+  color: var(--ink);
+  background: linear-gradient(145deg, #FDFAF4 20%, #F8E8DE 100%);
+}
+.hero-art {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: end;
+  gap: clamp(18px, 4vw, 56px);
+  width: min(660px, calc(100% - 48px));
+  margin: 0 auto clamp(35px, 5vw, 54px);
+}
+.hero-art-flower {
+  width: clamp(48px, 7vw, 82px);
+  justify-self: center;
+  transform-origin: 50% 100%;
+  animation: flower-sway 5s ease-in-out infinite alternate;
+}
+.hero-art-flower:nth-child(2) { animation-delay: -1s; }
+.hero-art-flower:nth-child(3) { animation-delay: -2s; }
+.hero-art-flower:nth-child(4) { animation-delay: -3s; }
+.hero-art-flower:nth-child(5) { animation-delay: -4s; }
+.hero-art-flower svg { display: block; width: 100%; height: auto; }
+.hero h1 {
+  font-family: var(--serif);
+  font-size: clamp(1.2rem, 2.4vw, 1.8rem);
+  line-height: 1.9;
+}
+.hero-start, .hero-name-next {
+  min-height: 54px;
+  border: 0;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--ink);
+  font-size: 1rem;
+  font-weight: 700;
+  transition: transform 180ms ease, box-shadow 180ms ease, background 180ms ease;
+}
+.hero-start { width: min(360px, 100%); }
+.hero-start:hover, .hero-name-next:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background: #333;
+  box-shadow: 0 8px 20px #1a1a1a1c;
+}
+.hero-name-form input {
+  min-height: 56px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 1rem;
+  font-weight: 400;
+}
+.hero-name-form input::placeholder { color: var(--muted); }
+.hero-name-form > p { margin-top: 12px; color: var(--muted); font-size: .84rem; }
+.hero-name-next { width: 100%; }
+.hero-name-next:disabled { color: #fff; background: #aaa; }
+.id-quiz {
+  padding-top: clamp(42px, 7vw, 78px);
+  color: var(--ink);
+  background: var(--paper);
+}
+.id-quiz-progress { height: 4px; background: #E9E5DE; }
+.id-quiz-progress span { background: linear-gradient(90deg, var(--visitor-flower), var(--student-b)); transition: width 350ms ease; }
+.id-quiz-number { margin: 30px 0 42px; color: var(--visitor-flower); font-size: 1rem; }
+.id-quiz h1, .id-result h1, .poem-experience h1 {
+  font-family: var(--serif);
+  font-weight: 400;
+}
+.id-quiz h1 { line-height: 1.65; }
+.id-quiz-instruction { color: var(--muted); font-weight: 400; }
+.id-quiz-options { gap: 12px; }
+.id-quiz-options button {
+  min-height: 72px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 1rem;
+  font-weight: 500;
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+.id-quiz-options button:hover {
+  transform: translateY(-2px);
+  border-color: var(--gold);
+  background: var(--surface);
+  box-shadow: 0 8px 22px #1a1a1a0d;
+}
+.id-result {
+  padding-top: clamp(36px, 6vw, 70px);
+  color: var(--ink);
+  background: var(--paper);
+}
+.id-result-intro { grid-template-columns: minmax(0, 1fr) minmax(250px, .7fr); }
+.id-result-intro > div > p:first-child { color: var(--muted); font-size: .86rem; }
+.id-result h1 { font-size: clamp(2rem, 4vw, 3rem); }
+.id-result-about h2 { font-family: var(--serif); font-size: 1.2rem; font-weight: 400; }
+.id-result-about p { font-weight: 400; }
+.id-result-diagram { grid-template-columns: minmax(0, 1fr) minmax(180px, 260px) minmax(0, 1fr); }
+.id-result-flower { color: var(--visitor-flower); }
+.id-result-flower svg { max-height: 360px; }
+.id-result-trait { padding-inline: 8px; }
+.id-result-trait span { color: var(--muted); }
+.id-result-trait strong { font-family: var(--serif); font-size: 1rem; }
+.id-result-trait p { color: var(--muted); }
+.id-result-trait::before {
+  position: absolute;
+  top: 5px;
+  left: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: currentColor;
+  content: "";
+}
+.id-result-trait::after { border-color: var(--line); border-width: 1px; }
+.id-result-trait-motivation { color: var(--axis-drive); }
+.id-result-trait-interest { color: var(--axis-interest); }
+.id-result-trait-action { color: var(--axis-pattern); }
+.id-result-trait-quality { color: var(--axis-strength); }
+.id-result-confirm .button-primary, .poem-experience .button-primary,
+.poem-experience .poem-main-button, .poem-experience .poem-next {
+  border: 0;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--ink);
+}
+.id-result-confirm .button-primary:hover:not(:disabled),
+.poem-experience .button-primary:hover:not(:disabled),
+.poem-experience .poem-main-button:hover:not(:disabled),
+.poem-experience .poem-next:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background: #333;
+  box-shadow: 0 8px 20px #1a1a1a1c;
+}
+.poem-experience {
+  max-width: 1440px;
+  padding: clamp(30px, 5vw, 72px) clamp(18px, 4vw, 54px);
+  color: var(--ink);
+}
+.poem-experience section { animation: screen-enter 400ms ease both; }
+.poem-opening {
+  min-height: min(72vh, 760px);
+  padding: 45px clamp(20px, 6vw, 90px);
+  background:
+    radial-gradient(circle at 54% 54%, #E8836B40 0 125px, transparent 127px),
+    radial-gradient(circle at 63% 49%, #3E7F8640 0 125px, transparent 127px);
+}
+.poem-opening h1 {
+  color: var(--ink);
+  font-size: clamp(3rem, 6vw, 6rem);
+  font-weight: 400;
+}
+.poem-opening p {
+  max-width: 350px;
+  font-family: var(--serif);
+  font-size: clamp(1rem, 1.8vw, 1.45rem);
+  font-weight: 400;
+}
+.poem-next {
+  min-width: 200px;
+  padding: 15px 26px;
+  text-align: center;
+  transition: transform 180ms ease, box-shadow 180ms ease, background 180ms ease;
+}
+.poem-scan, .poem-question {
+  padding: clamp(24px, 5vw, 56px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.poem-scan h1, .poem-question h1, .poem-students h1, .poem-loading h1 {
+  margin-bottom: 12px;
+  font-size: clamp(1.8rem, 4vw, 3rem);
+  line-height: 1.5;
+}
+.poem-explanation { gap: clamp(35px, 8vw, 120px); }
+.poem-explanation-person, .poem-person:first-child { color: var(--visitor-flower); }
+.poem-explanation-person strong, .poem-explanation-person p,
+.poem-person strong, .poem-person p { color: var(--ink); }
+.poem-large-flower { width: min(100%, 265px); height: 350px; }
+.poem-explanation-copy h1 { font-size: clamp(1.7rem, 3.4vw, 3rem); line-height: 1.75; }
+.poem-explanation-copy .poem-next { text-align: start; }
+.poem-students { padding: clamp(18px, 3vw, 44px) 0; }
+.poem-students > p { color: var(--muted); font-weight: 400; }
+.poem-candidates { gap: 22px; }
+.poem-candidate {
+  min-height: 320px;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 5px 24px #1a1a1a08;
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+.poem-candidate:hover { transform: translateY(-2px); box-shadow: 0 12px 28px #1a1a1a12; }
+.poem-candidate:nth-child(1) { --candidate-color: var(--student-a); }
+.poem-candidate:nth-child(2) { --candidate-color: var(--student-b); }
+.poem-candidate:nth-child(3) { --candidate-color: var(--student-c); }
+.poem-candidate .botanical-flower { color: var(--candidate-color); }
+.poem-candidate.is-selected {
+  border: 2px solid var(--candidate-color);
+  background: var(--surface);
+}
+.poem-candidate.is-selected::before {
+  position: absolute;
+  top: 13px;
+  left: 13px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--ink);
+  content: "✓";
+  font-size: .78rem;
+  animation: badge-pop 220ms ease both;
+}
+.poem-candidate input { clip-path: inset(50%); }
+.poem-candidate:focus-within { outline-color: var(--candidate-color); }
+.poem-candidate strong { color: var(--ink); font-family: var(--serif); font-weight: 400; }
+.poem-candidate > span:last-of-type { color: var(--muted); }
+.poem-main-button { min-height: 56px; padding: 14px 28px; transition: transform 180ms ease, box-shadow 180ms ease; }
+.poem-question { max-width: 850px; margin: 5vh auto 0; text-align: start; }
+.poem-question > p { color: var(--muted); font-weight: 400; }
+.poem-question textarea {
+  min-height: 150px;
+  border-color: var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 1.05rem;
+}
+.poem-question textarea:focus { outline: 2px solid var(--gold); outline-offset: 2px; }
+.poem-pair { align-items: center; gap: clamp(15px, 6vw, 88px); }
+.poem-pair > span { color: var(--gold); font-family: var(--serif); }
+.poem-pair .poem-large-flower { color: var(--visitor-flower); }
+.poem-pair > div:last-child .poem-large-flower { color: var(--student-b); }
+.poem-loading h1 { font-weight: 400; }
+.poem-loading .poem-large-flower { animation: flower-bloom 2.2s ease-in-out infinite alternate; }
+.poem-loading .poem-pair > span { animation: cross-fade 2.4s ease-in-out infinite; }
+.poem-result { position: relative; }
+.poem-result-people {
+  gap: clamp(10px, 3vw, 30px);
+  padding-bottom: 30px;
+  border-color: var(--line);
+  animation: screen-enter 600ms ease both;
+}
+.poem-result-people > span { color: var(--gold); font-family: var(--serif); }
+.poem-person {
+  width: min(40%, 390px);
+  border-color: var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.poem-person:last-child { color: var(--student-b); }
+.poem-person-flower { color: inherit; }
+.poem-person-flower svg { width: 100%; height: 100%; }
+.poem-person:first-child .poem-person-flower { color: var(--visitor-flower); }
+.poem-result-body {
+  position: relative;
+  justify-content: center;
+  gap: clamp(24px, 5vw, 70px);
+  min-height: 480px;
+  padding: 54px 0;
+}
+.poem-result-body::before {
+  width: 10px;
+  min-height: 300px;
+  flex: none;
+  border-radius: 8px;
+  background: linear-gradient(180deg, var(--visitor-flower), var(--student-b));
+  content: "";
+  transform-origin: top;
+  animation: band-draw 800ms 500ms ease both;
+}
+.poem-result-body h1 {
+  color: var(--ink);
+  font-family: var(--serif);
+  font-weight: 400;
+  animation: title-arrive 600ms 750ms ease both;
+}
+.poem-vertical p { font-family: var(--serif); animation: none; }
+.poem-vertical p span {
+  display: inline-block;
+  animation: ink-write 420ms ease both;
+}
+.poem-result-actions { animation: screen-enter 550ms 5s ease both; }
+.poem-result-actions .button-primary,
+.poem-result-actions .button-secondary {
+  min-height: 48px;
+  padding: 12px 22px;
+  border-radius: 999px;
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+.poem-result-actions .button-primary { border-color: var(--ink); background: var(--ink); }
+.poem-result-actions .button-secondary { border-color: var(--line); color: var(--ink); background: var(--surface); }
+.poem-result-actions :is(.button-primary, .button-secondary):hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px #1a1a1a14;
+}
+.poem-result::before, .poem-result::after {
+  position: absolute;
+  z-index: 1;
+  width: 9px;
+  height: 14px;
+  border-radius: 100% 0 100% 0;
+  background: #E8836B66;
+  content: "";
+  pointer-events: none;
+  animation: petal-drift 5s ease-in-out both;
+}
+.poem-result::before { top: 45%; left: 13%; }
+.poem-result::after { top: 61%; right: 12%; animation-delay: 1.2s; }
+.poem-result > p { color: var(--muted); }
+.poem-experience .text-button { color: var(--ink); text-underline-offset: .25em; }
+.poem-experience > .feedback { color: #A63D31; }
+@keyframes flower-sway { from { transform: rotate(-2deg); } to { transform: rotate(2deg); } }
+@keyframes flower-bloom {
+  from { opacity: .7; transform: scale(.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes screen-enter {
+  from { opacity: 0; transform: translateY(8px) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes badge-pop { from { transform: scale(.8); } to { transform: scale(1); } }
+@keyframes cross-fade { 50% { opacity: .45; } }
+@keyframes band-draw { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes title-arrive { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes ink-write {
+  from { opacity: 0; filter: blur(4px); transform: translateY(4px); }
+  to { opacity: 1; filter: blur(0); transform: translateY(0); }
+}
+@keyframes petal-drift {
+  from { opacity: 0; transform: translate3d(0, -8px, 0) rotate(-15deg); }
+  20%, 75% { opacity: .45; }
+  to { opacity: 0; transform: translate3d(14px, 35px, 0) rotate(25deg); }
+}
+@media (max-width: 700px) {
+  .hero { padding: 34px 0 45px; }
+  .hero-art { width: min(420px, calc(100% - 40px)); gap: 12px; margin-bottom: 32px; }
+  .hero-art-flower { width: clamp(38px, 12vw, 62px); }
+  .id-quiz { padding-inline: 18px; }
+  .id-quiz-number { margin: 26px 0 34px; }
+  .id-result-intro { grid-template-columns: minmax(0, 1fr); }
+  .id-result-diagram { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .id-result-flower { grid-column: 1 / -1; width: min(200px, 65%); }
+  .poem-experience { padding: 24px 16px 48px; }
+  .poem-opening {
+    min-height: 68vh;
+    padding: 24px 10px;
+    background:
+      radial-gradient(circle at 45% 52%, #E8836B40 0 88px, transparent 90px),
+      radial-gradient(circle at 62% 48%, #3E7F8640 0 88px, transparent 90px);
+  }
+  .poem-opening h1 { font-size: clamp(2.5rem, 12vw, 3.4rem); }
+  .poem-opening p { font-size: .96rem; }
+  .poem-explanation { gap: 25px; }
+  .poem-large-flower { height: 260px; }
+  .poem-candidates { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .poem-candidate { min-height: 0; }
+  .poem-candidate-flower { height: 150px; }
+  .poem-pair .poem-large-flower { height: 190px; }
+  .poem-result-people { gap: 8px; }
+  .poem-person { width: 46%; min-height: 0; flex-direction: column; gap: 8px; padding: 12px 8px; font-size: .8rem; }
+  .poem-person-flower { height: 80px; width: 55px; }
+  .poem-result-body { justify-content: flex-start; min-height: 380px; gap: 18px; }
+  .poem-result-body::before { width: 6px; min-height: 250px; }
+  .poem-result-actions { animation-delay: 4.5s; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .poem-experience section, .hero-art-flower, .poem-result-people, .poem-result-body::before,
+  .poem-result-body h1, .poem-result-actions, .poem-result::before, .poem-result::after {
+    animation: none;
+  }
+  .poem-vertical p span { animation: none; opacity: 1; filter: none; transform: none; }
+}
+
+.hero, .id-quiz, .id-result {
+  width: 100%;
+  margin: 22px auto 34px;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  overflow: hidden;
+  box-shadow: 0 15px 44px #5C4B3610;
+}
+.hero {
+  display: flex;
+  flex-direction: column;
+  min-height: 690px;
+  padding: 0 clamp(22px, 5vw, 66px) 52px;
+  background: linear-gradient(145deg, #FFF9F2 12%, #FBE9DC 68%, #F5F7F1);
+}
+.hero-art {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  width: 100%;
+  gap: clamp(24px, 5vw, 70px);
+  margin: clamp(52px, 7vw, 86px) auto 22px;
+}
+.hero-art-flower { width: clamp(56px, 8vw, 95px); height: 80px; overflow: hidden; }
+.hero-art-flower svg { width: 100%; height: auto; }
+.hero-copy { max-width: 860px; margin: 0 auto; padding: 0; }
+.hero h1 { font-family: var(--serif); font-size: clamp(1.45rem, 3vw, 2.25rem); line-height: 1.9; }
+.hero-start { min-height: 58px; margin-top: 30px; }
+.hero:has(.hero-name-form) .hero-copy { display: contents; }
+.hero:has(.hero-name-form) .hero-name-form { order: 1; width: min(450px, 100%); margin: clamp(36px, 5vw, 60px) auto 0; padding: 22px; border: 1px solid #E8DCCE; border-radius: 20px; background: #FFFFFFD9; }
+.hero:has(.hero-name-form) .hero-name-form input { border: 0; border-bottom: 2px solid var(--visitor-flower); border-radius: 0; background: transparent; text-align: start; font-size: 1.25rem; }
+.hero:has(.hero-name-form) .hero-art { order: 2; margin-top: 28px; }
+.hero:has(.hero-name-form) .hero h1 { order: 3; margin-top: 20px; }
+.hero:has(.hero-name-form) .hero-name-next { min-height: 52px; }
+.id-quiz {
+  min-height: 0;
+  padding: 0 clamp(22px, 5vw, 66px) 48px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.id-quiz-inner { width: min(780px, 100%); margin: 42px auto 0; }
+.id-quiz-progress { height: 8px; margin-bottom: 24px; border-radius: 999px; overflow: hidden; }
+.id-quiz-number { margin: 0 0 18px; text-align: start; }
+.id-quiz h1 { margin-bottom: 12px; text-align: start; font-size: clamp(1.65rem, 3.2vw, 2.5rem); }
+.id-quiz-instruction { margin-bottom: 24px; text-align: start; }
+.id-quiz-options { gap: 12px; }
+.id-quiz-options button { min-height: 72px; text-align: start; }
+.id-quiz-back { color: var(--muted); text-decoration: none; }
+.id-result {
+  padding: 0 clamp(22px, 5vw, 66px) 50px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.id-result-intro { margin: 42px auto 0; max-width: 1050px; }
+.id-result-intro > div > p:first-child { color: var(--student-b); font-weight: 700; letter-spacing: .12em; }
+.id-result h1 { font-size: clamp(1.8rem, 3.8vw, 2.8rem); }
+.id-result-diagram { max-width: 1050px; margin: 28px auto 35px; }
+.id-result-flower svg { max-height: 285px; }
+.id-result-trait::after { top: 20px; }
+.id-result-confirm .button-primary { min-height: 52px; padding: 12px 30px; }
+.poem-experience {
+  max-width: 1440px;
+  margin: 22px auto 34px;
+  padding: 0 0 46px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  background: var(--surface);
+  box-shadow: 0 15px 44px #5C4B3610;
+}
+.poem-experience > section { margin: 0; padding: 44px clamp(22px, 5vw, 72px) 52px; }
+.poem-opening {
+  min-height: max(520px, min(660px, calc(100svh - 400px)));
+  padding: 44px clamp(22px, 6vw, 88px) 52px !important;
+}
+.poem-opening > div { align-self: end; padding: 0 0 2vh; }
+.poem-scan, .poem-question { max-width: 920px; border: 0; }
+.poem-explanation { min-height: 590px; }
+.poem-students { text-align: start; }
+.poem-candidate { min-height: 330px; }
+.poem-candidate.is-selected::before {
+  top: 22px;
+  right: 22px;
+  left: auto;
+  color: #fff;
+  background: var(--candidate-color);
+}
+.poem-candidate:not(.is-selected) { background: color-mix(in srgb, var(--candidate-color) 7%, white); border-color: color-mix(in srgb, var(--candidate-color) 35%, white); }
+.poem-candidate.is-selected { background: color-mix(in srgb, var(--candidate-color) 10%, white); }
+.poem-loading { min-height: 570px; display: grid; align-content: center; justify-items: center; }
+.poem-result { padding-top: 22px !important; }
+@media (max-width: 700px) {
+  .hero, .id-quiz, .id-result, .poem-experience { margin: 12px auto 24px; border-radius: 20px; }
+  .hero { min-height: 620px; padding: 0 18px 34px; }
+  .hero-art { gap: 12px; margin: 64px auto 25px; }
+  .hero-art-flower { width: clamp(42px, 12vw, 66px); height: 62px; }
+  .hero h1 { font-size: clamp(1.18rem, 5vw, 1.55rem); }
+  .hero:has(.hero-name-form) .hero-name-form { margin-top: 34px; padding: 15px; }
+  .id-quiz, .id-result { padding: 0 18px 34px; }
+  .id-quiz-inner { margin-top: 30px; }
+  .id-quiz h1 { font-size: 1.55rem; }
+  .id-result-intro { margin-top: 30px; }
+  .id-result-diagram { margin-block: 25px; }
+  .id-result-flower { width: min(180px, 60%); }
+  .poem-experience { padding: 0 0 24px; }
+  .poem-experience > section { padding: 28px 18px 36px; }
+  .poem-opening { min-height: 590px; padding: 27px 14px 35px !important; }
+  .poem-opening > div { padding-bottom: 0; }
+  .poem-explanation { min-height: 0; }
+  .poem-candidate { min-height: 0; }
+  .poem-loading { min-height: 500px; }
+}
+.hero { position: relative; }
+.hero-art { order: 1; }
+.hero-copy { order: 2; }
+.hero:has(.hero-name-form) .hero-copy { display: contents; }
+.hero:has(.hero-name-form) .hero-name-form { order: 1; }
+.hero:has(.hero-name-form) .hero-art { order: 2; }
+.hero:has(.hero-name-form) .hero h1 { order: 3; }
+.hero:has(.hero-name-form) .hero-name-form { display: grid; gap: 8px; }
+.hero:has(.hero-name-form) .hero-name-form input { grid-row: 1; }
+.hero:has(.hero-name-form) .hero-name-form > p { grid-row: 2; }
+.hero:has(.hero-name-form) .hero-name-next { grid-row: 4; }
+.hero:has(.hero-name-form) .hero-name-form .id-quiz-back { grid-row: 5; margin: 4px auto 0; }
+.poem-experience[data-stage="opening"] .poem-opening { background-color: var(--paper); }
+.poem-experience[data-stage="opening"] .poem-opening h1 { font-size: clamp(3rem, 4.2vw, 4.3rem); }
+.poem-experience[data-stage="opening"] .poem-opening > div { max-width: 430px; }
+.poem-experience[data-stage="opening"] .poem-opening p { font-size: clamp(1.05rem, 1.8vw, 1.45rem); }
+.poem-explanation-person .botanical-flower { color: var(--visitor-flower); }
+.poem-candidate { align-items: flex-start; gap: 11px; text-align: start; }
+.poem-candidate-flower { width: 84px; height: 104px; margin: 4px 0 7px; }
+.poem-candidate strong { font-size: 1.35rem; font-weight: 700; }
+.poem-candidate > span:last-of-type { line-height: 1.7; }
+.poem-result-people .poem-person:first-child { background: #FBF0ED; }
+.poem-result-people .poem-person:last-child { background: #EAF4F3; }
+.poem-result-body {
+  min-height: 560px;
+  margin-top: 20px;
+  padding: clamp(40px, 6vw, 74px);
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  background: #FFFEFB;
+}
+.poem-result-actions { justify-content: flex-start; }
+.poem-result-actions .text-button { padding: 12px 10px; }
+.poem-copy-status { margin-top: 12px; color: var(--student-b); font-size: .88rem; }
+.poem-receipt-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px;
+  gap: 14px 20px;
+  width: min(100%, 560px);
+  margin: 28px auto 0;
+  padding: 20px;
+  border: 1px dashed var(--gold);
+  border-radius: 12px;
+  color: var(--ink);
+  background: #fff;
+  text-align: start;
+}
+.poem-receipt-tags { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 12px; padding-bottom: 10px; border-bottom: 1px dashed var(--line); color: var(--student-b); font-size: .78rem; }
+.poem-receipt-memory, .poem-receipt-poem { white-space: pre-wrap; line-height: 1.8; }
+.poem-receipt-preview h2 { grid-column: 1; font-family: var(--serif); font-size: 1.1rem; }
+.poem-receipt-preview .qr-frame { grid-column: 2; grid-row: 2 / span 3; align-self: center; width: 120px; border-color: var(--line); }
+@media (max-width: 700px) {
+  .hero { min-height: 580px; }
+  .hero-art { margin-top: 60px; }
+  .hero:has(.hero-name-form) .hero-name-form { width: 100%; }
+  .poem-experience[data-stage="opening"] .poem-opening h1 { font-size: clamp(2.6rem, 11vw, 3.6rem); }
+  .poem-result-body { min-height: 430px; padding: 34px 16px; border-radius: 18px; }
+  .poem-receipt-preview { grid-template-columns: minmax(0, 1fr) 82px; gap: 11px; padding: 14px; }
+  .poem-receipt-preview .qr-frame { width: 82px; }
 }

@@ -165,7 +165,7 @@ export function Entrance({ onCreate, remember = true }: { onCreate: (visit: Visi
         </div>
       </div>
       <div className="id-result-diagram">
-        <div className="id-result-flower"><FlowerArtwork picks={picks}/></div>
+        <div className="id-result-flower"><FlowerArtwork/></div>
         {results.map((result) => <div key={result.id} className={`id-result-trait id-result-trait-${result.id}`}>
           <span>{result.category}</span>
           <strong>{result.label}</strong>
@@ -248,7 +248,10 @@ export function VisitPass({ visit, destination = "booth" }: { visit: Visit; dest
   const query = `/?view=${destination}&code=${visit.code}`;
   return <>
     <div className="finish-pass">
-      <IdFigure picks={visit.selections}/>
+      <div className="id-figure finish-pass-flower" aria-hidden="true">
+        <span className="id-cross id-cross-top">+</span><span className="id-cross id-cross-bottom">+</span>
+        <FlowerArtwork/>
+      </div>
       <QrCode query={visitorQr(visit)} label="来場者IDのQRコード" raw/>
     </div>
     <div className="pass-code"><span>受付コード</span><strong>{displayCode(visit.code)}</strong></div>

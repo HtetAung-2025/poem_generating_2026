@@ -29,7 +29,7 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
 
 export function BrandMark({ small = false }: { small?: boolean }) {
   return <span className={`brand-mark${small ? " brand-mark-small" : ""}`} aria-hidden="true">
-    <i/><i/><i/><i/>
+    <FlowerArtwork icon/>
   </span>;
 }
 
@@ -48,28 +48,32 @@ export function IdFigure({ picks, className = "", student = false }: { picks: Se
   </div>;
 }
 
-export function FlowerArtwork({ picks, student = false }: { picks?: Selections; student?: boolean }) {
-  function shade(categoryId: string, initial: string, dark = false) {
-    if (!picks) return initial;
-    const category = (student ? studentCategories : categories).find(({ id }) => id === categoryId);
-    const index = category?.choices.findIndex(([key]) => key === picks[categoryId]) ?? -1;
-    if (index < 0 || !category) throw new Error(`Invalid flower selection for ${categoryId}.`);
-    const ratio = index / Math.max(category.choices.length - 1, 1);
-    const level = Math.round(dark ? 35 + ratio * 90 : 245 - ratio * 100);
-    return `rgb(${level}, ${level}, ${level})`;
-  }
-  return <svg viewBox="0 0 200 330" aria-hidden="true">
-    <g stroke="#000" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round">
-      <path fill={shade("action", "#ccc")} d="M100 8c-19 0-33 13-35 33C43 29 19 41 16 61c-2 14 4 27 18 38-15 13-17 30-7 44 9 14 25 19 39 12 3 21 16 33 34 33s31-12 34-33c14 7 30 2 39-12 10-14 8-31-7-44 14-11 20-24 18-38-3-20-27-32-49-20-2-20-16-33-35-33Z"/>
-      <circle cx="100" cy="99" r="22" fill={shade("motivation", "#fff")}/>
-      <path d="M100 196v102" fill="none" stroke={shade("interest", "#000", true)}/>
-      <path fill={shade("quality", "#ccc")} d="M100 312C91 272 59 244 17 244c-5 43 12 77 83 68ZM100 312c9-40 41-68 83-68 5 43-12 77-83 68Z"/>
+export function FlowerArtwork({ color, icon = false }: { color?: string; icon?: boolean }) {
+  return <svg className="botanical-flower" viewBox={icon ? "24 4 152 142" : "0 0 200 330"} aria-hidden="true"
+    style={color ? { color } : undefined}>
+    <g stroke="currentColor" strokeWidth={icon ? 7 : 3} strokeLinecap="round" strokeLinejoin="round">
+      {!icon && <>
+        <path className="botanical-stem" d="M100 112v190" fill="none"/>
+        <path className="botanical-leaf" d="M100 224c-25-37-53-37-73-28 7 29 34 47 73 39ZM100 264c24-35 48-38 70-32-7 28-33 46-70 43Z"
+          fill="currentColor" fillOpacity=".2"/>
+      </>}
+      <g fill="currentColor" fillOpacity=".24">
+        <ellipse cx="100" cy="44" rx="19" ry="34"/>
+        <ellipse cx="136" cy="70" rx="19" ry="34" transform="rotate(72 136 70)"/>
+        <ellipse cx="122" cy="111" rx="19" ry="34" transform="rotate(144 122 111)"/>
+        <ellipse cx="78" cy="111" rx="19" ry="34" transform="rotate(216 78 111)"/>
+        <ellipse cx="64" cy="70" rx="19" ry="34" transform="rotate(288 64 70)"/>
+      </g>
+      <circle cx="100" cy="82" r="17" fill="currentColor"/>
     </g>
   </svg>;
 }
 
 export function HeroArtwork() {
+  const colors = ["#E8836B", "#F2A65A", "#8B7BB8", "#3E7F86", "#6FA287"];
   return <div className="hero-art" aria-hidden="true">
-    {Array.from({ length: 5 }, (_, index) => <FlowerArtwork key={index}/>)}
+    {colors.map((color) => <div className="hero-art-flower" key={color} style={{ color }}>
+      <FlowerArtwork/>
+    </div>)}
   </div>;
 }

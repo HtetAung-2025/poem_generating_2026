@@ -39,7 +39,7 @@ export function QrCode({ query, label, raw = false }: { query: string; label: st
       const value = raw ? query : new URL(query, window.location.origin).href;
       const encoded = await toDataURL(value, {
         width: 256, margin: 4, errorCorrectionLevel: "M",
-        color: { dark: "#211936", light: "#ffffff" }
+        color: { dark: "#1A1A1A", light: "#ffffff" }
       });
       if (active) { setData(encoded); setFailed(false); }
     }).catch(() => { if (active) { setData(""); setFailed(true); } });

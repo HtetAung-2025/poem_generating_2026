@@ -5,7 +5,7 @@ import { createPortal, flushSync } from "react-dom";
 import { categories } from "@/lib/story-data.mjs";
 import { studentCategories } from "@/lib/student-profiles.mjs";
 import type { Visit } from "@/lib/visit-types";
-import { CameraScanner, displayCode, readCode } from "./scanning";
+import { CameraScanner, displayCode, QrCode, readCode } from "./scanning";
 import { FlowerArtwork, IdFigure } from "./visual";
 import { Bookshelf } from "./bookshelf";
 import { Entrance, VisitPass } from "./experience-parts";
@@ -441,11 +441,10 @@ type PoemWork = {
   studentSelections: Record<string, string>; title?: string; text?: string; message?: string;
 };
 type PoemStage = "opening" | "scan" | "create-id" | "id-pass" | "explanation" | "students" | "memory" | "loading" | "result";
-
 function PoemFlower({ picks, student = false }: { picks: Record<string, string>; student?: boolean }) {
   const options = student ? studentCategories : categories;
   const valid = options.every(({ id, choices }) => choices.some(([key]) => key === picks[id]));
-  return valid ? <FlowerArtwork picks={picks} student={student}/> : <IdFigure picks={picks} student={student}/>;
+  return valid ? <FlowerArtwork/> : <IdFigure picks={picks} student={student}/>;
 }
 
 export function StudentCandidate({ item, selected, onSelect }: {
@@ -480,6 +479,9 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   const [poem, setPoem] = useState<PoemWork | null>(null);
   const [busy, setBusy] = useState(Boolean(incomingCode));
   const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [showReceipt, setShowReceipt] = useState(false);
+  const [replayKey, setReplayKey] = useState(0);
   const initialRead = useRef(false);
   const mounted = useSyncExternalStore(subscribe, isClient, isServer);
   const base = visit ? `/api/visits/${visit.code}/poem` : "";
@@ -556,7 +558,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
 
   async function generate() {
     if (!selected || busy) return;
-    setBusy(true); setError(""); setStage("loading");
+    setBusy(true); setError(""); setCopied(false); setShowReceipt(false); setStage("loading");
     try {
       const data = await chapterRequest<{ poem: PoemWork }>(base, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -576,10 +578,25 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
 
   function reset() {
     setVisit(null); setInput(""); setCandidates([]); setSelected(""); setPoem(null);
-    setMemory(""); setDemo(false); setError(""); setStage("scan");
+    setMemory(""); setDemo(false); setError(""); setCopied(false); setShowReceipt(false); setReplayKey(0); setStage("scan");
   }
 
-  return <div className="poem-experience">
+  async function copyPoem() {
+    if (!poem?.text) return;
+    setError("");
+    try {
+      await navigator.clipboard.writeText(poem.text);
+      setCopied(true);
+    } catch {
+      setError("詩をコピーできませんでした。");
+    }
+  }
+
+  const poemLines = poem?.text?.split("\n") ?? [];
+  const poemRevealDuration = poemLines.reduce((duration, line, lineIndex) =>
+    Math.max(duration, 650 + lineIndex * 700 + Math.max(0, Array.from(line).length - 1) * 70 + 420), 0);
+
+  return <div className="poem-experience" data-stage={stage}>
     {stage === "opening" && <section className="poem-opening">
       <h1>詩からはじまる、<br/>出会い。</h1>
       <div><p>あなたと学生。<br/>違う個性が重なったら、<br/>どんな言葉が生まれるだろう。</p>
@@ -658,7 +675,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
         {student && <div><div className="poem-large-flower"><PoemFlower picks={student.picks} student/></div><strong>{student.name}</strong></div>}
       </div>
     </section>}
-    {stage === "result" && visit && poem?.status === "ready" && poem.text && <section className="poem-result">
+    {stage === "result" && visit && poem?.status === "ready" && poem.text && <section className="poem-result" key={replayKey}>
       <div className="poem-result-people">
         <PoemPerson name={`${visit.name}さん`} picks={visit.selections} description={visitorDescription}/>
         <span aria-hidden="true">×</span>
@@ -666,18 +683,39 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
           description={`${studentChoice("action", poem.studentSelections.action)}・${studentChoice("quality", poem.studentSelections.quality)}`} student/>
       </div>
       <div className="poem-result-body"><h1>{poem.title || "題名を準備中"}</h1>
-        <div className="poem-vertical">{poem.text.split("\n").map((line, index) => <p key={index}>{line}</p>)}</div>
+        <div className="poem-vertical">{poemLines.map((line, lineIndex) =>
+          <p key={lineIndex}>{Array.from(line).map((character, characterIndex) =>
+            <span key={characterIndex} style={{ animationDelay: `${650 + lineIndex * 700 + characterIndex * 70}ms` }}>
+              {character}
+            </span>
+          )}</p>
+        )}</div>
       </div>
       <p>{poem.studentName}さんのところに行ってみてください。
         {poem.studentBooth ? `ブース番号は${poem.studentBooth}です。` : "ブース番号はスタッフにお尋ねください。"}</p>
       {poem.temporary && <p>仮の学生プロフィールを使った詩です。</p>}
       <p>この詩と呼び名はギャラリーに公開されています。</p>
-      <div className="poem-result-actions">
+      <div className="poem-result-actions" style={{ animationDelay: `${poemRevealDuration}ms` }}>
+        <button className="button button-secondary" type="button" disabled={!mounted} onClick={() => void copyPoem()}>
+          {copied ? "コピーしました" : "詩をコピー"}
+        </button>
+        <button className="button button-secondary" type="button" onClick={() => setShowReceipt((visible) => !visible)}>
+          {showReceipt ? "レシートを閉じる" : "レシートを発行"}
+        </button>
         <button className="button button-secondary" type="button" disabled={!mounted} onClick={() => window.print()}>詩を印刷する</button>
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         <a className="button button-primary" href="/?view=poem-gallery">ギャラリーに送る</a>
+        <button className="text-button" type="button" onClick={() => setReplayKey((key) => key + 1)}>↺ もう一度見る</button>
         <button className="text-button" type="button" onClick={reset}>別のIDを読み取る</button>
       </div>
+      {copied && <p className="poem-copy-status" role="status">コピーしました</p>}
+      {showReceipt && <article className="poem-receipt-preview" aria-label="詩のレシート">
+        <div className="poem-receipt-tags"><span>● 来場者×学生</span><span>● 詩</span><span>● QR</span></div>
+        {memory && <p className="poem-receipt-memory">{memory}</p>}
+        <h2>{poem.title || "題名を準備中"}</h2>
+        <p className="poem-receipt-poem">{poem.text}</p>
+        <QrCode query={`/?view=second&code=${visit.code}`} label={`${visit.name}さんの詩のQRコード`}/>
+      </article>}
       {mounted && createPortal(<div className="poem-print-root"><PoemReceipt text={poem.text} title={poem.title || "題名を準備中"}/></div>, document.body)}
     </section>}
     {error && <p className="feedback" role="alert">{error}</p>}
