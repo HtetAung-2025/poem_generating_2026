@@ -61,7 +61,9 @@ type VisitRow = {
   poem_exists: boolean;
 };
 type PoemRow = { visit_id: string; revision: number; poem_work: string | null; legacy_poem: string | null };
-
+function parseJson<T>(value: T | string): T {
+  return typeof value === "string" ? (JSON.parse(value) as T) : value;
+}
 function db() {
   if (!env.DB) throw new Error("The visit database is unavailable.");
   return env.DB;
@@ -179,7 +181,7 @@ function present(row: VisitRow): Visit {
     code: row.code,
     bookId: null,
     revision: row.revision,
-    selections: JSON.parse(row.selections),
+    selections: parseJson<Record<string, string>>(row.selections),
     name: row.visitor_name,
     hanakotaba: row.hanakotaba,
     flowers: row.flowers,
@@ -193,7 +195,7 @@ async function ensureVisitorField(row: VisitRow, field: "hanakotaba" | "flowers"
   if (!Object.hasOwn(row, field)) throw new Error(`Missing ${field} database migration.`);
   if (row[field]) return row[field];
   const value = await (field === "hanakotaba" ? generateHanakotaba : generateFlower)({
-    ...geminiStoryConfig(), selections: JSON.parse(row.selections) as Record<string, string>
+    ...geminiStoryConfig(), selections: parseJson<Record<string, string>>(row.selections)
   });
   if (getSupabaseConfig()) {
     const { url, key } = supabase();
@@ -313,7 +315,7 @@ export async function readBoothVisitor(request: Request) {
   if (typeof input?.code !== "string" || !CODE.test(input.code)) return problem("Invalid visitor code.", 400);
   const row = await lookup(input.code);
   if (!row) return problem("Visitor not found.", 404);
-  return json({ visitor: { code: row.code, name: row.visitor_name, selections: JSON.parse(row.selections) } });
+  return json({ visitor: { code: row.code, name: row.visitor_name, selections: parseJson<Record<string, string>>(row.selections) } });
 }
 
 async function chapterStudents(includeTemporary = false) {
@@ -330,7 +332,7 @@ async function chapterStudents(includeTemporary = false) {
 }
 
 async function recommendedStudents(row: VisitRow, code: string, includeTemporary: boolean) {
-  const candidates = secondChapterCandidates(JSON.parse(row.selections), await chapterStudents(includeTemporary), includeTemporary,
+  const candidates = secondChapterCandidates(parseJson<Record<string, string>>(row.selections), await chapterStudents(includeTemporary), includeTemporary,
     recommendationRandom(`${code}:second`));
   if (candidates.length < 3) return null;
   return candidates;
@@ -459,7 +461,7 @@ async function finishPoemWork(code: string, job: string, update: Pick<PoemWork, 
   for (let attempt = 0; attempt < 6; attempt++) {
     const row = await lookup(code);
     if (!row?.poem_work) return false;
-    const work = JSON.parse(row.poem_work) as PoemWork;
+    const work = parseJson<PoemWork>(row.poem_work);
     if (work.job !== job || work.status !== "generating") return false;
     if (await writePoemWork(row, { ...work, ...update })) return true;
   }
@@ -490,7 +492,7 @@ export async function readPoemExperience(request: Request, code: string) {
         : "学生の花を作成できませんでした。もう一度お試しください。", error.status === 409 ? 409 : 503);
     }
   }
-  return json({ visit: present(row), poem: row.poem_work ? presentPoemWork(JSON.parse(row.poem_work) as PoemWork) : null });
+  return json({ visit: present(row), poem: row.poem_work ? presentPoemWork(parseJson<PoemWork>(row.poem_work)) : null });
 }
 
 export async function createPoemExperience(request: Request, code: string) {
@@ -509,7 +511,7 @@ export async function createPoemExperience(request: Request, code: string) {
     const row = await lookup(code);
     if (!row) return unknownVisit();
     if (row.poem_work) {
-      const current = JSON.parse(row.poem_work) as PoemWork;
+      const current = parseJson<PoemWork>(row.poem_work);
       if (current.status === "ready" ||
           (current.status === "generating" && Date.now() - current.started <= POEM_LEASE_MS)) {
         return json({ poem: presentPoemWork(current) });
@@ -587,8 +589,8 @@ export async function readPoemGallery() {
   }
   const poems: { id: string; author: string; title: string | null; text: string; completedAt: number }[] = [];
   for (const row of rows) {
-    const work = row.poem_work ? JSON.parse(row.poem_work) as PoemWork : null;
-    const previous = row.legacy_poem ? (JSON.parse(row.legacy_poem) as { poem?: ChapterPoem }).poem : null;
+    const work = row.poem_work ? parseJson<PoemWork>(row.poem_work) : null;
+const previous = row.legacy_poem ? parseJson<{ poem?: ChapterPoem }>(row.legacy_poem).poem : null;
     const createdAt = row.created_at ? Date.parse(row.created_at) || 0 : 0;
     if (work?.status === "ready" && work.text?.trim()) {
       poems.push({ id: `${row.id}-poem`, author: row.visitor_name, title: work.title || null,
