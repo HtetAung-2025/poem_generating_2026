@@ -14,8 +14,8 @@ export function PoemGallery() {
     async function load() {
       try {
         const response = await fetch("/api/poem-gallery", { cache: "no-store", signal: controller.signal });
-        const data = await response.json() as { poems?: GalleryPoem[]; error?: string };
-        if (!response.ok || !Array.isArray(data.poems)) throw new Error(data.error || "詩を読み込めませんでした。");
+        const data = await response.json().catch(() => null) as { poems?: GalleryPoem[]; error?: string } | null;
+        if (!response.ok || !Array.isArray(data?.poems)) throw new Error(data?.error || "詩を読み込めませんでした。");
         setPoems(data.poems);
         setError("");
       } catch (cause) {

@@ -570,39 +570,67 @@ export async function createPoemExperience(request: Request, code: string) {
 
 export async function readPoemGallery() {
   type GalleryRow = Pick<VisitRow, "id" | "visitor_name" | "poem_work" | "legacy_poem"> & { created_at?: string };
-  let rows: GalleryRow[];
-  if (getSupabaseConfig()) {
-    rows = [];
-    const pageSize = 500;
-    for (let offset = 0; ; offset += pageSize) {
-      const page = await supabaseRows<PoemRow & { visitor: { visitor_name: string; created_at: string } }>("generated-poems", new URLSearchParams({
-        select: "visit_id,poem_work,legacy_poem,visitor:visitor_ID!inner(visitor_name,created_at)",
-        order: "visit_id.asc", limit: String(pageSize), offset: String(offset)
-      }));
-      rows.push(...page.map((poem) => ({ id: poem.visit_id, visitor_name: poem.visitor.visitor_name,
-        created_at: poem.visitor.created_at, poem_work: poem.poem_work, legacy_poem: poem.legacy_poem })));
-      if (page.length < pageSize) break;
+  type VisitorMeta = { id: string; visitor_name: string; created_at?: string };
+  try {
+    let rows: GalleryRow[];
+    if (getSupabaseConfig()) {
+      const poemRows: PoemRow[] = [];
+      const pageSize = 500;
+      for (let offset = 0; ; offset += pageSize) {
+        const page = await supabaseRows<PoemRow>("generated-poems", new URLSearchParams({
+          select: "visit_id,poem_work,legacy_poem",
+          order: "visit_id.asc", limit: String(pageSize), offset: String(offset)
+        }));
+        poemRows.push(...page);
+        if (page.length < pageSize) break;
+      }
+      const visitIds = Array.from(new Set(poemRows.map((poem) => poem.visit_id).filter(Boolean)));
+      const visitorsById = new Map<string, VisitorMeta>();
+      const chunkSize = 200;
+      for (let i = 0; i < visitIds.length; i += chunkSize) {
+        const chunk = visitIds.slice(i, i + chunkSize);
+        const visitors = await supabaseRows<VisitorMeta>("visitor_ID", new URLSearchParams({
+          select: "id,visitor_name,created_at",
+          id: `in.(${chunk.join(",")})`
+        }));
+        for (const visitor of visitors) visitorsById.set(visitor.id, visitor);
+      }
+      rows = [];
+      for (const poem of poemRows) {
+        const visitor = visitorsById.get(poem.visit_id);
+        if (!visitor) continue;
+        rows.push({
+          id: poem.visit_id,
+          visitor_name: visitor.visitor_name,
+          created_at: visitor.created_at,
+          poem_work: poem.poem_work,
+          legacy_poem: poem.legacy_poem
+        });
+      }
+    } else {
+      rows = (await db().prepare(`SELECT visitor.id, visitor.visitor_name, poem.poem_work, poem.legacy_poem
+        FROM "generated-poems" AS poem JOIN "visitor_ID" AS visitor ON visitor.id = poem.visit_id`).all<GalleryRow>()).results;
     }
-  } else {
-    rows = (await db().prepare(`SELECT visitor.id, visitor.visitor_name, poem.poem_work, poem.legacy_poem
-      FROM "generated-poems" AS poem JOIN "visitor_ID" AS visitor ON visitor.id = poem.visit_id`).all<GalleryRow>()).results;
+    const poems: { id: string; author: string; title: string | null; text: string; completedAt: number }[] = [];
+    for (const row of rows) {
+      const work = row.poem_work ? parseJson<PoemWork | null>(row.poem_work) : null;
+      const previous = row.legacy_poem ? parseJson<{ poem?: ChapterPoem } | null>(row.legacy_poem)?.poem ?? null : null;
+      const createdAt = row.created_at ? Date.parse(row.created_at) || 0 : 0;
+      if (work?.status === "ready" && work.text?.trim()) {
+        poems.push({ id: `${row.id}-poem`, author: row.visitor_name, title: work.title || null,
+          text: work.text, completedAt: work.completedAt ?? work.started ?? createdAt });
+      }
+      if (previous?.status === "ready" && previous.text?.trim()) {
+        poems.push({ id: `${row.id}-previous`, author: row.visitor_name, title: previous.title || null,
+          text: previous.text, completedAt: previous.completedAt ?? previous.started ?? createdAt });
+      }
+    }
+    poems.sort((a, b) => b.completedAt - a.completedAt || a.id.localeCompare(b.id));
+    return json({ poems: poems.map(({ author, title, text }) => ({ author, title, text })) });
+  } catch (error) {
+    console.error("poem_gallery_read_failed", error);
+    return problem("詩を読み込めませんでした。", 503);
   }
-  const poems: { id: string; author: string; title: string | null; text: string; completedAt: number }[] = [];
-  for (const row of rows) {
-    const work = row.poem_work ? parseJson<PoemWork>(row.poem_work) : null;
-const previous = row.legacy_poem ? parseJson<{ poem?: ChapterPoem }>(row.legacy_poem).poem : null;
-    const createdAt = row.created_at ? Date.parse(row.created_at) || 0 : 0;
-    if (work?.status === "ready" && work.text?.trim()) {
-      poems.push({ id: `${row.id}-poem`, author: row.visitor_name, title: work.title || null,
-        text: work.text, completedAt: work.completedAt ?? work.started ?? createdAt });
-    }
-    if (previous?.status === "ready" && previous.text?.trim()) {
-      poems.push({ id: `${row.id}-previous`, author: row.visitor_name, title: previous.title || null,
-        text: previous.text, completedAt: previous.completedAt ?? previous.started ?? createdAt });
-    }
-  }
-  poems.sort((a, b) => b.completedAt - a.completedAt || a.id.localeCompare(b.id));
-  return json({ poems: poems.map(({ author, title, text }) => ({ author, title, text })) });
 }
 
 function geminiStoryConfig() {

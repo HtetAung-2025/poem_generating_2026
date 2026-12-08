@@ -453,7 +453,8 @@ export function StudentCandidate({ item, selected, onSelect }: {
   return <label className={`poem-candidate${selected ? " is-selected" : ""}`}>
     <input type="radio" name="poem-student" value={item.studentCode} checked={selected} onChange={onSelect}/>
     <span className="poem-candidate-flower"><PoemFlower picks={item.selections} student/></span>
-    <strong>{item.studentName}</strong><span>花：{item.flowers}</span><span>{item.hanakotaba || "花言葉は準備中です"}</span>
+    <strong>{item.studentName}</strong>
+    <span className="poem-candidate-caption">{item.hanakotaba || item.profileIntroduction || "花言葉は準備中です"}</span>
     {item.temporary && <small>仮のプロフィール</small>}
   </label>;
 }
@@ -463,7 +464,7 @@ function PoemPerson({ name, picks, description, student = false }: {
 }) {
   return <div className="poem-person">
     <div className="poem-person-flower"><PoemFlower picks={picks} student={student}/></div>
-    <div><p>{description}</p><strong>{name}</strong></div>
+    <div className="poem-person-meta"><p>{description}</p><strong>{name}</strong></div>
   </div>;
 }
 
@@ -475,7 +476,8 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [selected, setSelected] = useState("");
   const [demo, setDemo] = useState(false);
-  const [memory, setMemory] = useState("");
+  const [memoryPlace, setMemoryPlace] = useState("");
+  const [memoryAction, setMemoryAction] = useState("");
   const [poem, setPoem] = useState<PoemWork | null>(null);
   const [busy, setBusy] = useState(Boolean(incomingCode));
   const [error, setError] = useState("");
@@ -488,13 +490,24 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   const candidate = candidates.find(({ studentCode }) => studentCode === selected);
   const student = poem?.status === "generating" ? {
     name: poem.studentName, picks: poem.studentSelections,
-    description: `${studentChoice("action", poem.studentSelections.action)}・${studentChoice("quality", poem.studentSelections.quality)}`
+    description: `${studentChoice("action", poem.studentSelections.action)}・${studentChoice("quality", poem.studentSelections.quality)}`,
+    hanakotaba: candidate?.hanakotaba ?? null
   } : candidate ? {
-    name: candidate.studentName, picks: candidate.selections, description: candidate.profileIntroduction
+    name: candidate.studentName, picks: candidate.selections,
+    description: candidate.profileIntroduction,
+    hanakotaba: candidate.hanakotaba
   } : null;
   const visitorDescription = visit
     ? categories.map(({ id, choices }) => choices.find(([key]) => key === visit.selections[id])?.[1]).filter(Boolean).join("・")
     : "";
+  const combinedMemory = (() => {
+    const place = memoryPlace.trim();
+    const action = memoryAction.trim();
+    if (place && action) return `${place}で、${action}。`;
+    if (place) return `${place}で。`;
+    if (action) return `${action}。`;
+    return "";
+  })();
 
   const load = useCallback(async (text: string, showOpening = false) => {
     const code = readCode(text, "session");
@@ -511,7 +524,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       else if (data.poem?.status === "generating") setStage("loading");
       else {
         if (data.poem?.message) setError(data.poem.message);
-        setStage(showOpening && !data.poem ? "opening" : "explanation");
+        setStage(showOpening && !data.poem ? "opening" : "id-pass");
       }
     } catch (cause) {
       setStage("scan");
@@ -536,7 +549,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
         if (result.poem.status === "ready") { setError(""); setStage("result"); }
         if (result.poem.status === "failed") {
           setError(result.poem.message || "詩を生成できませんでした。");
-          setStage("explanation");
+          setStage("id-pass");
         }
       }).catch((cause: unknown) => {
         if (active) setError(cause instanceof Error ? cause.message : "詩の状態を確認できませんでした。");
@@ -562,7 +575,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
     try {
       const data = await chapterRequest<{ poem: PoemWork }>(base, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ studentCode: selected, demo, memory })
+        body: JSON.stringify({ studentCode: selected, demo, memory: combinedMemory })
       });
       setPoem(data.poem);
       if (data.poem.status === "ready") setStage("result");
@@ -572,13 +585,13 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "詩を生成できませんでした。");
-      setStage(cause instanceof ChapterRequestError && cause.status === 409 ? "explanation" : "memory");
+      setStage(cause instanceof ChapterRequestError && cause.status === 409 ? "id-pass" : "memory");
     } finally { setBusy(false); }
   }
 
   function reset() {
     setVisit(null); setInput(""); setCandidates([]); setSelected(""); setPoem(null);
-    setMemory(""); setDemo(false); setError(""); setCopied(false); setShowReceipt(false); setReplayKey(0); setStage("scan");
+    setMemoryPlace(""); setMemoryAction(""); setDemo(false); setError(""); setCopied(false); setShowReceipt(false); setReplayKey(0); setStage("scan");
   }
 
   async function copyPoem() {
@@ -598,114 +611,115 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
 
   return <div className="poem-experience" data-stage={stage}>
     {stage === "opening" && <section className="poem-opening">
+      <p className="poem-opening-note">内容が決まっていないためUI未定</p>
       <h1>[文章生成システムタイトル]</h1>
-      <div>
-        <p>内容が決まっていないためUI未定</p>
-        <button className="poem-next" type="button" disabled={busy}
-          onClick={() => setStage(visit ? "explanation" : "scan")}>はじめる</button>
+      <button className="poem-pill-button" type="button" disabled={busy}
+        onClick={() => setStage(visit ? "id-pass" : "explanation")}>はじめる</button>
+    </section>}
+    {stage === "explanation" && <section className="poem-explanation">
+      <header className="poem-explanation-intro">
+        <h1>INTRODUCTION</h1>
+        <p>文章ができるまで</p>
+      </header>
+      <div className="poem-step-cards">
+        <div className="poem-step-card">
+          <h2>1. 学生を選ぶ</h2>
+          <p>あなたと異なる個性を持つ学生を3人ピックアップします。どの学生を選ぶかによって、生まれる文章が変わります。</p>
+        </div>
+        <div className="poem-step-card">
+          <h2>2. 思い出を入力する</h2>
+          <p>学生時代の思い出をひとつ教えてください。思い出も加えて、文章を生成します。</p>
+        </div>
+        <div className="poem-step-card">
+          <h2>3. 文章が生まれる</h2>
+          <p>あなたと学生、それぞれの個性から言葉を組み合わせて、思いがけない文章が生まれます。</p>
+        </div>
       </div>
+      <button className="poem-pill-button" type="button" disabled={busy}
+        onClick={() => setStage(visit ? "id-pass" : "scan")}>次に進む</button>
     </section>}
     {stage === "scan" && <section className="poem-scan">
       <h1>QRコードをカメラにかざしてください。</h1>
       {camera ? <div className="poem-camera-frame"><CameraScanner onRead={(text) => void load(text)} onClose={() => setCamera(false)}/></div> :
         <div className="poem-camera-frame">
-          <button className="button button-primary" type="button" disabled={busy} onClick={() => setCamera(true)}>カメラを起動</button>
+          <button className="poem-pill-button" type="button" disabled={busy} onClick={() => setCamera(true)}>カメラを起動</button>
         </div>}
-      <form className="code-form" onSubmit={(event) => { event.preventDefault(); void load(input); }}>
-        <label htmlFor="poem-code">受付コード</label>
-        <input id="poem-code" value={input} onChange={(event) => setInput(event.currentTarget.value)}
-          autoCapitalize="characters" autoComplete="off" placeholder="例：37VP4-VTKT6"/>
-        <button className="button button-secondary" disabled={busy} type="submit">{busy ? "読み込み中" : "このIDで進む　→"}</button>
+      <form className="code-form poem-scan-form" onSubmit={(event) => { event.preventDefault(); void load(input); }}>
+        <label htmlFor="poem-code">または受付コードを入力</label>
+        <div className="poem-scan-input-row">
+          <input id="poem-code" value={input} onChange={(event) => setInput(event.currentTarget.value)}
+            autoCapitalize="characters" autoComplete="off" placeholder="例：37VP4-VTKT6"/>
+          <button className="button button-secondary" disabled={busy} type="submit">{busy ? "読み込み中" : "進む →"}</button>
+        </div>
       </form>
-      <p>まだIDをつくっていませんか？</p>
-      <p style={{ padding: "1em", backgroundColor: "#fee", borderRadius: "0.25em", color: "#c00" }}>
-        IDの作成は、Visitor ID作成システムで行ってください。
-      </p>
-      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-      <a className="text-button" href="/?view=poem-gallery">ギャラリーを見る</a>
+      <div className="poem-scan-links">
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+        <a className="text-button" href="/?view=poem-gallery">ギャラリーを見る</a>
+      </div>
     </section>}
     {stage === "id-pass" && visit && <section className="poem-id-result">
-      <div className="poem-id-result-flower">
-        <div className="poem-large-flower"><PoemFlower picks={visit.selections}/></div>
-      </div>
-      <div className="poem-id-result-content">
-        <h2>{visit.name}さんのID</h2>
-        <strong>花言葉</strong>
-        <p>{visit.hanakotaba || "選定中..."}</p>
-        <div className="poem-id-traits">
-          <div className="poem-id-trait">
-            <strong>原動力</strong>
-            <p>自分をもっと表現したい</p>
-          </div>
-          <div className="poem-id-trait">
-            <strong>課題・関心</strong>
-            <p>どんな経験があるのか</p>
-          </div>
-          <div className="poem-id-trait">
-            <strong>要素・行動パターン</strong>
-            <p>まずはやってみる</p>
-          </div>
-          <div className="poem-id-trait">
-            <strong>持ち味</strong>
-            <p>どんな時でもまく対応できる</p>
+      <h1 className="poem-id-heading">{visit.name}さんのID</h1>
+      <div className="poem-id-layout">
+        <div className="poem-id-result-flower">
+          <div className="poem-id-flower"><PoemFlower picks={visit.selections}/></div>
+        </div>
+        <div className="poem-id-result-content">
+          <p className="poem-id-label">花言葉</p>
+          <h2 className="poem-id-hanakotaba">{visit.hanakotaba || "選定中..."}</h2>
+          <div className="poem-id-traits">
+            {categories.map(({ id, label, choices }) => {
+              const value = choices.find(([key]) => key === visit.selections[id])?.[1] ?? "—";
+              return <div className="poem-id-trait" key={id}>
+                <span className="poem-id-trait-label">{label}</span>
+                <span className="poem-id-trait-line" aria-hidden="true"/>
+                <span className="poem-id-trait-value">{value}</span>
+              </div>;
+            })}
           </div>
         </div>
       </div>
-      <button className="button button-primary" type="button" onClick={() => setStage("explanation")}>このIDで詩をつくる</button>
-      <button className="text-button" type="button" onClick={reset}>別のIDを読み取る</button>
-    </section>}
-    {stage === "explanation" && visit && <section className="poem-explanation">
-      <div className="poem-explanation-intro">
-        <h2>INTRODUCTION</h2>
-        <p>文章ができるまで</p>
-        <div className="poem-step-cards">
-          <div className="poem-step-card">
-            <strong>1. 学生を選ぶ</strong>
-            <p>あなたと異なる個性を持つ、3人の学生を3人ピックアップします。どの学生を選ぶかによって、生まれる文章が変わります。</p>
-          </div>
-          <div className="poem-step-card">
-            <strong>2. 思い出を入力する</strong>
-            <p>学生時代の思い出をひとつ教えてください。思い出も加えて、文章を生成します。</p>
-          </div>
-          <div className="poem-step-card">
-            <strong>3. 文章が生まれる</strong>
-            <p>あなたと学生、それぞれの個性から言葉を組み合わせて、思いがけない文章が生まれます。</p>
-          </div>
+      <div className="poem-id-footer">
+        <div className="poem-id-footer-left">
+          <label className="poem-demo"><input type="checkbox" checked={demo} disabled={busy}
+            onChange={(event) => setDemo(event.currentTarget.checked)}/> デモモード：仮の学生を含める</label>
+          <button className="text-button" type="button" onClick={reset}>別のIDを読み取る</button>
         </div>
+        <button className="poem-circle-next" type="button" disabled={busy} onClick={() => void recommend()}>
+          <span>{busy ? "読み込み中…" : "次へ"}</span>
+          <span className="poem-circle-arrow" aria-hidden="true">→</span>
+        </button>
       </div>
-      <div className="poem-explanation-person">
-        <div className="poem-large-flower"><PoemFlower picks={visit.selections}/></div>
-        <strong>{visit.name}さん</strong>
-        <p>{visitorDescription}</p>
-      </div>
-      <label className="poem-demo"><input type="checkbox" checked={demo} disabled={busy}
-        onChange={(event) => setDemo(event.currentTarget.checked)}/> デモモード：仮の学生を含める</label>
-      <button className="poem-next" type="button" disabled={busy}
-        onClick={() => void recommend()}>{busy ? "学生を探しています…" : "次に進む"}</button>
-      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-      <a className="text-button" href="/?view=poem-gallery">ギャラリーを見る</a>
-      <button className="text-button" type="button" onClick={() => setStage("id-pass")}>IDのQRコードを表示</button>
-      <button className="text-button" type="button" onClick={reset}>別のIDを読み取る</button>
     </section>}
-    {stage === "students" && <section className="poem-students">
-      <h1>あなたの個性から、思いがけない出会いへ。</h1>
-      <p>あなたとは異なる個性をもつ学生たちです。<br/>組み合わせる相手によって、生まれる詩も変わります。</p>
+    {stage === "students" && visit && <section className="poem-students">
+      <h1>STUDENT SELECT</h1>
+      <p>{visit.name}さんと異なる個性を持つ、3人の学生が集まりました。</p>
       <div className="poem-candidates">{candidates.map((item) => <StudentCandidate key={item.studentCode}
         item={item} selected={selected === item.studentCode} onSelect={() => setSelected(item.studentCode)}/>)}</div>
-      <button className="poem-main-button" type="button" disabled={!selected} onClick={() => { setError(""); setStage("memory"); }}>
-        この学生との詩をつくる</button>
-      <button className="text-button" type="button" onClick={() => setStage("explanation")}>← 戻る</button>
+      <button className="poem-pill-button" type="button" disabled={!selected} onClick={() => { setError(""); setStage("memory"); }}>
+        この学生にする</button>
+      <button className="text-button poem-back-link" type="button" onClick={() => setStage("id-pass")}>← 戻る</button>
     </section>}
     {stage === "memory" && <section className="poem-question">
-      <h1>学生時代の思い出は？</h1>
-      <p>あの頃の思い出が、今の自分につながる何かを見つける<br/>きっかけになるかもしれません。</p>
+      <h1>YOUR MEMORY</h1>
+      <p>学生時代の思い出を教えてください。<br/>あの頃の思い出が、今の自分につながる何かを見つけるきっかけになるかもしれません。</p>
       <form onSubmit={(event) => { event.preventDefault(); void generate(); }}>
-        <label className="sr-only" htmlFor="poem-memory">学生時代の思い出（120文字以内）</label>
-        <textarea id="poem-memory" maxLength={120} rows={3} value={memory}
-          placeholder="文化祭で友達と遅くまで準備した" onChange={(event) => setMemory(event.currentTarget.value)}/>
-        <p className="poem-privacy">入力は任意です。名前などの個人情報は書かないでください。花言葉の作成には双方の回答、詩の作成には双方の花言葉と思い出がGeminiへ送信されます。思い出の入力自体は保存されませんが、詩に内容が含まれることがあります。完成した詩と呼び名はギャラリーに公開されます。</p>
-        <div className="poem-question-actions"><button className="text-button" type="button" onClick={() => { setError(""); setStage("students"); }}>← 戻る</button>
-          <button className="poem-next" type="submit" disabled={busy}>次へ　→</button></div>
+        <div className="poem-memory-fields">
+          <label className="poem-memory-row">
+            <span className="sr-only">思い出の場所や場面（60文字以内）</span>
+            <input type="text" maxLength={60} value={memoryPlace}
+              placeholder="例: 放課後の教室" onChange={(event) => setMemoryPlace(event.currentTarget.value)}/>
+            <span>で、</span>
+          </label>
+          <label className="poem-memory-row">
+            <span className="sr-only">思い出の出来事（60文字以内）</span>
+            <input type="text" maxLength={60} value={memoryAction}
+              placeholder="例: 友達とくだらない話をした" onChange={(event) => setMemoryAction(event.currentTarget.value)}/>
+            <span>。</span>
+          </label>
+        </div>
+        <p className="poem-privacy">入力は任意です。名前などの個人情報は書かないでください。完成した詩と呼び名はギャラリーに公開されます。</p>
+        <button className="poem-pill-button" type="submit" disabled={busy}>次に進む</button>
+        <button className="text-button poem-back-link" type="button" onClick={() => { setError(""); setStage("students"); }}>← 戻る</button>
       </form>
     </section>}
     {stage === "loading" && visit && <section className="poem-loading" aria-live="polite">
@@ -714,23 +728,23 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       <div className="poem-pair">
         <div>
           <div className="poem-large-flower"><PoemFlower picks={visit.selections}/></div>
-          <strong>{visit.name}さん</strong>
-          <p>{visitorDescription}</p>
+          <strong>{visit.name} <span>さん</span></strong>
+          <p>{visit.hanakotaba || visitorDescription}</p>
         </div>
         <span aria-hidden="true">×</span>
         {student && <div>
           <div className="poem-large-flower"><PoemFlower picks={student.picks} student/></div>
           <strong>{student.name}</strong>
-          <p>{student.description}</p>
+          <p>{student.hanakotaba || student.description}</p>
         </div>}
       </div>
     </section>}
     {stage === "result" && visit && poem?.status === "ready" && poem.text && <section className="poem-result" key={replayKey}>
       <div className="poem-result-people">
-        <PoemPerson name={`${visit.name}さん`} picks={visit.selections} description={visitorDescription}/>
+        <PoemPerson name={`${visit.name}さん`} picks={visit.selections} description={visit.hanakotaba || visitorDescription}/>
         <span aria-hidden="true">×</span>
         <PoemPerson name={poem.studentName} picks={poem.studentSelections}
-          description={`${studentChoice("action", poem.studentSelections.action)}・${studentChoice("quality", poem.studentSelections.quality)}`} student/>
+          description={candidate?.hanakotaba || `${studentChoice("action", poem.studentSelections.action)}・${studentChoice("quality", poem.studentSelections.quality)}`} student/>
       </div>
       <div className="poem-result-body"><h1>{poem.title || "題名を準備中"}</h1>
         <div className="poem-vertical">{poemLines.map((line, lineIndex) =>
@@ -741,10 +755,10 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
           )}</p>
         )}</div>
       </div>
-      <p>{poem.studentName}さんのところに行ってみてください。
+      <p className="poem-result-booth">{poem.studentName}さんのところに行ってみてください。
         {poem.studentBooth ? `ブース番号は${poem.studentBooth}です。` : "ブース番号はスタッフにお尋ねください。"}</p>
       {poem.temporary && <p>仮の学生プロフィールを使った詩です。</p>}
-      <p>この詩と呼び名はギャラリーに公開されています。</p>
+      <p className="poem-result-note">この詩と呼び名はギャラリーに公開されています。</p>
       <div className="poem-result-actions" style={{ animationDelay: `${poemRevealDuration}ms` }}>
         <button className="button button-secondary" type="button" disabled={!mounted} onClick={() => void copyPoem()}>
           {copied ? "コピーしました" : "詩をコピー"}
@@ -761,7 +775,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       {copied && <p className="poem-copy-status" role="status">コピーしました</p>}
       {showReceipt && <article className="poem-receipt-preview" aria-label="詩のレシート">
         <div className="poem-receipt-tags"><span>● 来場者×学生</span><span>● 詩</span><span>● QR</span></div>
-        {memory && <p className="poem-receipt-memory">{memory}</p>}
+        {combinedMemory && <p className="poem-receipt-memory">{combinedMemory}</p>}
         <h2>{poem.title || "題名を準備中"}</h2>
         <p className="poem-receipt-poem">{poem.text}</p>
         <QrCode query={`/?view=second&code=${visit.code}`} label={`${visit.name}さんの詩のQRコード`}/>
