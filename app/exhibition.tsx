@@ -2,25 +2,27 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { Visit } from "@/lib/visit-types";
-import { createVisit, visitRequest } from "./client";
-import { BlankState, clearCreation, Entrance, recoverCreation, StudentBooths, VisitPass, visitorKey } from "./experience-parts";
+import { visitRequest } from "./client";
+import { clearCreation, recoverCreation, visitorKey } from "./visitor-utils";
+import { StudentBooths } from "./exhibition-components";
 import { BrandMark, Icon } from "./visual";
 import { SecondChapterBooth } from "./second-chapter";
 import { PoemGallery } from "./poem-gallery";
 
 const nav = [
-  { view: "visitor", href: "/", label: "受付・来場者" },
   { view: "second", href: "/?view=second", label: "第二章" },
   { view: "poem-gallery", href: "/?view=poem-gallery", label: "詩のギャラリー" }
 ];
 
 function Header({ view }: { view: string }) {
+  const displayNav = nav;
+  
   return <header className="site-header">
     <div className="site-header-inner">
       {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
       <a href="/" className="brand" aria-label="克×進 受付・来場者"><BrandMark/><span>克<span>×</span>進</span></a>
       <nav className="site-nav" aria-label="展示の画面">
-        {nav.map((entry) => <a key={entry.view} href={entry.href} aria-current={view === entry.view ? "page" : undefined}>{entry.label}</a>)}
+        {displayNav.map((entry) => <a key={entry.view} href={entry.href} aria-current={view === entry.view ? "page" : undefined}>{entry.label}</a>)}
       </nav>
     </div>
   </header>;
@@ -32,21 +34,12 @@ function Visitor() {
   const [loadError, setLoadError] = useState("");
 
   const restore = useCallback(async () => {
-    let code = localStorage.getItem(visitorKey);
-    const pending = !code && recoverCreation();
-    if (!code && !pending) return;
+    const code = localStorage.getItem(visitorKey);
+    if (!code) return;
     setLoading(true);
     setLoadError("");
     try {
-      if (pending) {
-        const result = await createVisit(pending.selections, pending.requestKey, pending.name);
-        code = result.visit.code;
-        localStorage.setItem(visitorKey, code);
-        clearCreation();
-        setVisit(result.visit);
-      } else {
-        setVisit((await visitRequest(`/${code}`)).visit);
-      }
+      setVisit((await visitRequest(`/${code}`)).visit);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : "IDを開けませんでした。");
     } finally { setLoading(false); }
@@ -65,14 +58,21 @@ function Visitor() {
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
-  if (!visit && (loading || loadError)) return <>
-    <BlankState onRetry={() => void restore()} error={loadError}/>
-    {loadError && <button className="text-button centered" type="button" onClick={restart}>新しいIDをつくる</button>}
-  </>;
-  if (!visit) return <Entrance onCreate={(created) => {
-    setVisit(created);
-    window.scrollTo({ top: 0, behavior: "instant" });
-  }}/>;
+  if (!visit) return <div className="visitor-page">
+    <div className="subpage-heading">
+      <p className="eyebrow"><Icon name="id" size={17}/>受付</p>
+      <h1>QRコードをスキャン</h1>
+      <p>Visitor ID作成システムで生成されたQRコードをスキャンしてください。</p>
+    </div>
+    {loadError && <div className="error-message" style={{ padding: "1em", marginBottom: "1em", backgroundColor: "#fee", color: "#c00" }}>
+      {loadError}
+      <button className="text-button" type="button" onClick={() => setLoadError("")} style={{ marginLeft: "1em" }}>閉じる</button>
+    </div>}
+    <div style={{ padding: "2em", textAlign: "center" }}>
+      <p>QRコードスキャナーは現在開発中です。</p>
+      <p><code>app/scanning.tsx</code> を参照してください。</p>
+    </div>
+  </div>;
 
   return <div className="visit-page">
     <div className="subpage-heading">
@@ -80,8 +80,12 @@ function Visitor() {
       <h1>{visit.name}さんの来場者ID</h1>
       <p>受付はこれで完了です。QRコードを撮影するか受付コードを控えて、第二章ブースでお見せください。</p>
     </div>
-    <section className="visitor-pass-panel" aria-label="第二章ブースに見せるQRコード"><VisitPass visit={visit} destination="second"/></section>
-    <button className="text-button centered" type="button" onClick={restart}>別の来場者のIDをつくる</button>
+    <section className="visitor-pass-panel" aria-label="第二章ブースに見せるQRコード">
+      <div style={{ padding: "2em", textAlign: "center" }}>
+        <p>Visitor ID: <strong>{visit.code}</strong></p>
+      </div>
+    </section>
+    <button className="text-button centered" type="button" onClick={restart}>別のQRコードをスキャンする</button>
   </div>;
 }
 
@@ -89,7 +93,7 @@ export function Exhibition({ view, studentCode, boothCode }: { view: string; stu
   const student = /^K\d{2}$/i.test(studentCode) ? studentCode.toUpperCase() : "";
   return <>
     <Header view={view}/>
-    <main className={`site-main${view === "booth" ? " booth-main" : view === "students" ? " site-main-subpage" : ""}`} id="main">
+    <main className={`site-main${view === "booth" ? " booth-main" : view === "students" ? " site-main-subpage" : view === "second" ? " poem-main" : ""}`} id="main">
       {view === "second" ? <SecondChapterBooth incomingCode={boothCode}/> : view === "poem-gallery" || view === "booth" ? <PoemGallery/> : view === "students" || (view === "legacy" && student) ?
         <StudentBooths studentCode={student}/> : <Visitor/>}
     </main>

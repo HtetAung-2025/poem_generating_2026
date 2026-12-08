@@ -8,7 +8,7 @@ import type { Visit } from "@/lib/visit-types";
 import { CameraScanner, displayCode, QrCode, readCode } from "./scanning";
 import { FlowerArtwork, IdFigure } from "./visual";
 import { Bookshelf } from "./bookshelf";
-import { Entrance, VisitPass } from "./experience-parts";
+import { VisitPass } from "./exhibition-components";
 
 type Candidate = {
   studentCode: string; studentName: string; selections: Record<string, string>;
@@ -598,16 +598,19 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
 
   return <div className="poem-experience" data-stage={stage}>
     {stage === "opening" && <section className="poem-opening">
-      <h1>詩からはじまる、<br/>出会い。</h1>
-      <div><p>あなたと学生。<br/>違う個性が重なったら、<br/>どんな言葉が生まれるだろう。</p>
+      <h1>[文章生成システムタイトル]</h1>
+      <div>
+        <p>内容が決まっていないためUI未定</p>
         <button className="poem-next" type="button" disabled={busy}
-          onClick={() => setStage(visit ? "explanation" : "scan")}>始める　→</button></div>
+          onClick={() => setStage(visit ? "explanation" : "scan")}>はじめる</button>
+      </div>
     </section>}
     {stage === "scan" && <section className="poem-scan">
-      <h1>あなたのIDをひらく</h1>
-      <p>受付でもらったQRコードを読み取るか、受付コードを入力してください。</p>
-      {camera ? <CameraScanner onRead={(text) => void load(text)} onClose={() => setCamera(false)}/> :
-        <button className="button button-primary" type="button" disabled={busy} onClick={() => setCamera(true)}>QRコードを読み取る</button>}
+      <h1>QRコードをカメラにかざしてください。</h1>
+      {camera ? <div className="poem-camera-frame"><CameraScanner onRead={(text) => void load(text)} onClose={() => setCamera(false)}/></div> :
+        <div className="poem-camera-frame">
+          <button className="button button-primary" type="button" disabled={busy} onClick={() => setCamera(true)}>カメラを起動</button>
+        </div>}
       <form className="code-form" onSubmit={(event) => { event.preventDefault(); void load(input); }}>
         <label htmlFor="poem-code">受付コード</label>
         <input id="poem-code" value={input} onChange={(event) => setInput(event.currentTarget.value)}
@@ -615,36 +618,74 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
         <button className="button button-secondary" disabled={busy} type="submit">{busy ? "読み込み中" : "このIDで進む　→"}</button>
       </form>
       <p>まだIDをつくっていませんか？</p>
-      <button className="button button-secondary" type="button" onClick={() => setStage("create-id")}>ここでIDをつくる</button>
+      <p style={{ padding: "1em", backgroundColor: "#fee", borderRadius: "0.25em", color: "#c00" }}>
+        IDの作成は、Visitor ID作成システムで行ってください。
+      </p>
       {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
       <a className="text-button" href="/?view=poem-gallery">ギャラリーを見る</a>
     </section>}
-    {stage === "create-id" && <><Entrance remember={false} onCreate={(created) => {
-      setVisit(created); setStage("id-pass"); window.scrollTo({ top: 0, behavior: "instant" });
-    }}/>
-      <button className="text-button centered" type="button" onClick={reset}>ID読み取りに戻る</button>
-    </>}
-    {stage === "id-pass" && visit && <section className="visitor-pass-panel">
-      <h1>{visit.name}さんの来場者ID</h1>
-      <p>QRコードを撮影するか、受付コードを控えてください。</p>
-      <VisitPass visit={visit} destination="second"/>
+    {stage === "id-pass" && visit && <section className="poem-id-result">
+      <div className="poem-id-result-flower">
+        <div className="poem-large-flower"><PoemFlower picks={visit.selections}/></div>
+      </div>
+      <div className="poem-id-result-content">
+        <h2>{visit.name}さんのID</h2>
+        <strong>花言葉</strong>
+        <p>{visit.hanakotaba || "選定中..."}</p>
+        <div className="poem-id-traits">
+          <div className="poem-id-trait">
+            <strong>原動力</strong>
+            <p>自分をもっと表現したい</p>
+          </div>
+          <div className="poem-id-trait">
+            <strong>課題・関心</strong>
+            <p>どんな経験があるのか</p>
+          </div>
+          <div className="poem-id-trait">
+            <strong>要素・行動パターン</strong>
+            <p>まずはやってみる</p>
+          </div>
+          <div className="poem-id-trait">
+            <strong>持ち味</strong>
+            <p>どんな時でもまく対応できる</p>
+          </div>
+        </div>
+      </div>
       <button className="button button-primary" type="button" onClick={() => setStage("explanation")}>このIDで詩をつくる</button>
       <button className="text-button" type="button" onClick={reset}>別のIDを読み取る</button>
     </section>}
     {stage === "explanation" && visit && <section className="poem-explanation">
-      <div className="poem-explanation-person"><div className="poem-large-flower"><PoemFlower picks={visit.selections}/></div>
-        <strong>{visit.name}さん</strong><p>{visitorDescription}</p></div>
-      <div className="poem-explanation-copy"><h1>あなたの個性と<br/>異なる学生と出会って<br/>詩を作りませんか？</h1>
-        <p>花が未登録の場合、学生の回答をGeminiに送信して花を選びます。</p>
-        <label className="poem-demo"><input type="checkbox" checked={demo} disabled={busy}
-          onChange={(event) => setDemo(event.currentTarget.checked)}/> デモモード：仮の学生を含める</label>
-        <button className="poem-next" type="button" disabled={busy}
-          onClick={() => void recommend()}>{busy ? "学生を探しています…" : "おすすめの学生を見る　→"}</button>
-        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-        <a className="text-button" href="/?view=poem-gallery">ギャラリーを見る</a>
-        <button className="text-button" type="button" onClick={() => setStage("id-pass")}>IDのQRコードを表示</button>
-        <button className="text-button" type="button" onClick={reset}>別のIDを読み取る</button>
+      <div className="poem-explanation-intro">
+        <h2>INTRODUCTION</h2>
+        <p>文章ができるまで</p>
+        <div className="poem-step-cards">
+          <div className="poem-step-card">
+            <strong>1. 学生を選ぶ</strong>
+            <p>あなたと異なる個性を持つ、3人の学生を3人ピックアップします。どの学生を選ぶかによって、生まれる文章が変わります。</p>
+          </div>
+          <div className="poem-step-card">
+            <strong>2. 思い出を入力する</strong>
+            <p>学生時代の思い出をひとつ教えてください。思い出も加えて、文章を生成します。</p>
+          </div>
+          <div className="poem-step-card">
+            <strong>3. 文章が生まれる</strong>
+            <p>あなたと学生、それぞれの個性から言葉を組み合わせて、思いがけない文章が生まれます。</p>
+          </div>
+        </div>
       </div>
+      <div className="poem-explanation-person">
+        <div className="poem-large-flower"><PoemFlower picks={visit.selections}/></div>
+        <strong>{visit.name}さん</strong>
+        <p>{visitorDescription}</p>
+      </div>
+      <label className="poem-demo"><input type="checkbox" checked={demo} disabled={busy}
+        onChange={(event) => setDemo(event.currentTarget.checked)}/> デモモード：仮の学生を含める</label>
+      <button className="poem-next" type="button" disabled={busy}
+        onClick={() => void recommend()}>{busy ? "学生を探しています…" : "次に進む"}</button>
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+      <a className="text-button" href="/?view=poem-gallery">ギャラリーを見る</a>
+      <button className="text-button" type="button" onClick={() => setStage("id-pass")}>IDのQRコードを表示</button>
+      <button className="text-button" type="button" onClick={reset}>別のIDを読み取る</button>
     </section>}
     {stage === "students" && <section className="poem-students">
       <h1>あなたの個性から、思いがけない出会いへ。</h1>
@@ -668,11 +709,20 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       </form>
     </section>}
     {stage === "loading" && visit && <section className="poem-loading" aria-live="polite">
-      <h1>ふたりの詩を作っています…</h1>
+      <h1>GENERATING</h1>
+      <p>それぞれの個性に思い出を加えて、文章をつくっています。</p>
       <div className="poem-pair">
-        <div><div className="poem-large-flower"><PoemFlower picks={visit.selections}/></div><strong>{visit.name}さん</strong></div>
+        <div>
+          <div className="poem-large-flower"><PoemFlower picks={visit.selections}/></div>
+          <strong>{visit.name}さん</strong>
+          <p>{visitorDescription}</p>
+        </div>
         <span aria-hidden="true">×</span>
-        {student && <div><div className="poem-large-flower"><PoemFlower picks={student.picks} student/></div><strong>{student.name}</strong></div>}
+        {student && <div>
+          <div className="poem-large-flower"><PoemFlower picks={student.picks} student/></div>
+          <strong>{student.name}</strong>
+          <p>{student.description}</p>
+        </div>}
       </div>
     </section>}
     {stage === "result" && visit && poem?.status === "ready" && poem.text && <section className="poem-result" key={replayKey}>

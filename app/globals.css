@@ -329,6 +329,7 @@ button, a, input, summary { -webkit-tap-highlight-color: transparent; }
 }
 .site-main { width: min(var(--max), calc(100% - 64px)); margin-inline: auto; min-height: calc(100vh - 188px); }
 .site-main-subpage { padding-top: 54px; }
+.site-main.poem-main { width: 100%; margin: 0; min-height: 100vh; padding: 0; }
 .site-footer { border-top: 1px solid var(--line); margin-top: 76px; }
 .site-footer > div {
   width: min(var(--max), calc(100% - 64px)); min-height: 77px; margin: auto;
@@ -1882,4 +1883,593 @@ button.book-spine-face:focus-visible { outline-offset: -4px; }
   .poem-result-body { min-height: 430px; padding: 34px 16px; border-radius: 18px; }
   .poem-receipt-preview { grid-template-columns: minmax(0, 1fr) 82px; gap: 11px; padding: 14px; }
   .poem-receipt-preview .qr-frame { width: 82px; }
+}
+
+/* Poem System Design - Updated Screens */
+.poem-opening {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3rem;
+  text-align: center;
+  min-height: 100vh;
+  background: #fafaf8;
+  padding: 2rem;
+}
+
+.poem-opening h1 {
+  font-size: clamp(2.2rem, 5vw, 3.5rem);
+  line-height: 1.4;
+  margin: 0;
+  font-weight: 900;
+  color: #2a2a2a;
+  letter-spacing: 0.05em;
+}
+
+.poem-opening > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2rem;
+  max-width: 500px;
+}
+
+.poem-opening p {
+  font-size: 1.15rem;
+  line-height: 1.6;
+  color: #666;
+  margin: 0;
+}
+
+.poem-next {
+  min-height: 56px;
+  padding: 12px 32px;
+  border-radius: 12px;
+  background: #d9d9d9;
+  border: none;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  color: #333;
+}
+
+.poem-next:hover:not(:disabled) {
+  background: #c0c0c0;
+  transform: translateY(-2px);
+}
+
+.poem-next:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Explanation Screen */
+.poem-explanation-intro {
+  text-align: center;
+  margin-bottom: 2rem;
+}
+
+.poem-explanation-intro h2 {
+  font-size: 1.8rem;
+  margin-bottom: 1rem;
+  color: #2a2a2a;
+}
+
+.poem-step-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2rem;
+  margin: 2rem auto;
+  max-width: 900px;
+  padding: 0 1rem;
+}
+
+.poem-step-card {
+  padding: 2rem;
+  background: #f9f9f9;
+  border: 1px solid #e5e5e5;
+  border-radius: 16px;
+  text-align: center;
+  transition: all 0.2s ease;
+}
+
+.poem-step-card:hover {
+  background: #f5f5f5;
+  border-color: #d0d0d0;
+  transform: translateY(-4px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+
+.poem-step-card strong {
+  display: block;
+  font-size: 1.1rem;
+  margin-bottom: 1rem;
+  color: #333;
+}
+
+.poem-step-card p {
+  font-size: 0.95rem;
+  line-height: 1.5;
+  color: #666;
+  margin: 0;
+}
+
+/* QR Scanner Screen */
+.poem-scan {
+  text-align: center;
+  padding: 2rem;
+}
+
+.poem-scan h1 {
+  font-size: 1.8rem;
+  margin-bottom: 1rem;
+  color: #2a2a2a;
+}
+
+.poem-scan p {
+  color: #666;
+  margin-bottom: 2rem;
+  font-size: 1rem;
+}
+
+.poem-camera-frame {
+  width: 100%;
+  max-width: 450px;
+  aspect-ratio: 1;
+  border: 4px solid #999;
+  border-radius: 24px;
+  margin: 2rem auto;
+  overflow: hidden;
+  background: #fafaf8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #999;
+}
+
+/* ID Result Screen */
+.poem-id-result {
+  display: flex;
+  gap: 3rem;
+  align-items: center;
+  padding: 2rem;
+}
+
+@media (max-width: 768px) {
+  .poem-id-result {
+    flex-direction: column;
+    gap: 2rem;
+  }
+}
+
+.poem-id-result-flower {
+  flex: 0 0 auto;
+  text-align: center;
+}
+
+.poem-id-result-content {
+  flex: 1;
+  text-align: start;
+}
+
+.poem-id-result-content h2 {
+  font-size: 1.5rem;
+  margin-bottom: 1rem;
+  color: #2a2a2a;
+}
+
+.poem-id-result-content strong {
+  display: block;
+  font-size: 1.3rem;
+  margin-bottom: 1rem;
+  color: #333;
+}
+
+.poem-id-result-content p {
+  color: #666;
+  line-height: 1.6;
+  margin: 0.5rem 0;
+}
+
+.poem-id-traits {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.poem-id-trait {
+  padding: 1rem;
+  background: #f9f9f9;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.poem-id-trait strong {
+  display: block;
+  font-size: 0.85rem;
+  color: #666;
+  margin-bottom: 0.5rem;
+}
+
+/* Student Select Screen */
+.poem-students {
+  text-align: center;
+}
+
+.poem-students h1 {
+  font-size: 1.8rem;
+  margin-bottom: 1rem;
+  color: #2a2a2a;
+}
+
+.poem-students > p {
+  color: #666;
+  margin-bottom: 2rem;
+  font-size: 1rem;
+}
+
+.poem-candidates {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2rem;
+  margin: 2rem auto;
+  max-width: 900px;
+  padding: 0 1rem;
+}
+
+.poem-candidate {
+  padding: 2rem 1.5rem;
+  border: 2px solid #d9d9d9;
+  border-radius: 16px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  text-align: center;
+  background: white;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+}
+
+.poem-candidate input[type="radio"] {
+  display: none;
+}
+
+.poem-candidate:hover {
+  border-color: #999;
+  transform: translateY(-6px);
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.1);
+}
+
+.poem-candidate.is-selected {
+  border: 4px solid #000;
+  background: #fafaf8;
+  box-shadow: 0 0 0 1px #000;
+}
+
+.poem-candidate.is-selected::before {
+  content: "✓";
+  position: absolute;
+  top: -12px;
+  right: 50%;
+  transform: translateX(50%);
+  width: 32px;
+  height: 32px;
+  background: #000;
+  color: white;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: bold;
+  font-size: 1.5rem;
+}
+
+.student-select-flower {
+  width: 60px;
+  height: 60px;
+  margin: 0 auto 1rem;
+}
+
+.student-select-card strong {
+  display: block;
+  font-size: 1rem;
+  margin-bottom: 0.5rem;
+  color: #333;
+}
+
+.student-select-card p {
+  font-size: 0.85rem;
+  color: #666;
+  line-height: 1.4;
+  margin: 0;
+}
+
+/* Memory Question Screen */
+.poem-question {
+  max-width: 600px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.poem-question h1 {
+  font-size: 1.8rem;
+  margin-bottom: 1rem;
+  color: #2a2a2a;
+}
+
+.poem-question > p {
+  color: #666;
+  margin-bottom: 2rem;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.poem-question textarea {
+  width: 100%;
+  min-height: 100px;
+  padding: 1.2rem;
+  border: 2px solid #d9d9d9;
+  border-radius: 12px;
+  font-size: 1rem;
+  font-family: inherit;
+  resize: vertical;
+  margin-bottom: 1.5rem;
+  background: #fafaf8;
+  transition: all 0.2s ease;
+}
+
+.poem-question textarea:focus {
+  outline: none;
+  border-color: #666;
+  background: white;
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.05);
+}
+
+.poem-question textarea::placeholder {
+  color: #999;
+}
+
+/* Loading Screen */
+.poem-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2rem;
+  min-height: 500px;
+  text-align: center;
+}
+
+.poem-loading h1 {
+  font-size: 2.5rem;
+  color: #2a2a2a;
+  margin: 0;
+  font-weight: 300;
+  letter-spacing: 0.15em;
+}
+
+.poem-loading > p {
+  color: #666;
+  font-size: 1rem;
+  margin: 1rem 0;
+  line-height: 1.6;
+}
+
+.poem-pair {
+  display: flex;
+  align-items: center;
+  gap: 3rem;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 2rem;
+}
+
+.poem-pair > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.5rem;
+  text-align: center;
+}
+
+.poem-pair strong {
+  font-size: 1.2rem;
+  color: #333;
+  font-weight: 600;
+}
+
+.poem-pair > div > p {
+  color: #666;
+  font-size: 0.95rem;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.poem-pair > span {
+  font-size: 2rem;
+  font-weight: bold;
+  color: #2a2a2a;
+  transform: scaleY(1.3);
+}
+
+.poem-large-flower {
+  width: 120px;
+  height: 120px;
+}
+
+/* Poem Complete Screen */
+.poem-result {
+  text-align: center;
+  padding: 2rem;
+}
+
+.poem-result-people {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2rem;
+  margin-bottom: 2rem;
+  flex-wrap: wrap;
+}
+
+.poem-result-people > div {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1.5rem;
+  border: 2px solid #d9d9d9;
+  border-radius: 12px;
+  background: #fafaf8;
+  max-width: 300px;
+}
+
+.poem-person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  text-align: center;
+  flex: 1;
+}
+
+.poem-person-flower {
+  width: 80px;
+  height: 80px;
+}
+
+.poem-person strong {
+  font-size: 1.1rem;
+  color: #333;
+  font-weight: 600;
+}
+
+.poem-person > div:last-child p {
+  font-size: 0.9rem;
+  color: #666;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.poem-result h1 {
+  font-size: 2rem;
+  margin: 2rem 0;
+  color: #2a2a2a;
+  font-family: serif;
+  font-weight: normal;
+}
+
+.poem-result-body {
+  margin: 2rem 0;
+}
+
+.poem-vertical {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  font-size: 1.5rem;
+  line-height: 2.2;
+  margin: 3rem auto;
+  display: flex;
+  justify-content: center;
+  gap: 4rem;
+  flex-wrap: wrap;
+  max-width: 800px;
+  padding: 2rem;
+  background: #fafaf8;
+  border-radius: 12px;
+}
+
+.poem-vertical p {
+  margin: 0;
+  font-family: "Noto Serif JP", serif;
+  letter-spacing: 0.15em;
+  line-height: 2.4;
+}
+
+.poem-result-actions {
+  display: flex;
+  gap: 1rem;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 2rem;
+}
+
+@media (max-width: 700px) {
+  .poem-opening {
+    min-height: 100vh;
+    gap: 2rem;
+    padding: 1.5rem;
+  }
+  
+  .poem-opening h1 {
+    font-size: 2rem;
+  }
+
+  .poem-opening > div {
+    max-width: 100%;
+  }
+  
+  .poem-step-cards {
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+  }
+  
+  .poem-candidates {
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+  }
+
+  .poem-candidate {
+    padding: 1.5rem 1rem;
+  }
+  
+  .poem-pair {
+    flex-direction: column;
+    gap: 2rem;
+  }
+
+  .poem-result-people {
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .poem-result-people > div {
+    max-width: 100%;
+  }
+  
+  .poem-vertical {
+    writing-mode: horizontal-tb;
+    text-orientation: initial;
+    font-size: 1.1rem;
+    gap: 1rem;
+  }
+
+  .poem-vertical p {
+    letter-spacing: 0.05em;
+  }
+
+  .poem-candidates {
+    gap: 1rem;
+  }
+}
+
+.poem-question-actions {
+  display: flex;
+  gap: 1rem;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 2rem;
+}
+
+.poem-privacy {
+  font-size: 0.85rem;
+  color: #666;
+  margin: 1rem 0;
+  text-align: start;
+  line-height: 1.6;
 }

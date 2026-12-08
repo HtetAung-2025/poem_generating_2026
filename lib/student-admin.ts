@@ -43,7 +43,7 @@ function config() {
 async function findStudent(code: string) {
   const { url, key } = config();
   const query = new URLSearchParams({ select: "data", code: `eq.${code}`, limit: "1" });
-  const rows = await supabaseJson(url, key, `/rest/v1/students?${query}`) as { data: Student }[];
+  const rows = await supabaseJson(url, key, `rest/v1/students?${query}`) as { data: Student }[];
   if (!Array.isArray(rows)) throw new Error("Supabase returned an invalid student response.");
   return rows[0]?.data;
 }
@@ -55,7 +55,7 @@ export async function listAdminStudents(request: Request) {
   if (!supabase) return response({ error: "Supabaseを設定してから学生プロフィールを編集してください。" }, 503);
   const { url, key } = supabase;
   const query = new URLSearchParams({ select: "data", order: "code.asc" });
-  const rows = await supabaseJson(url, key, `/rest/v1/students?${query}`) as { data: Student }[];
+  const rows = await supabaseJson(url, key, `rest/v1/students?${query}`) as { data: Student }[];
   if (!Array.isArray(rows)) throw new Error("Supabase returned an invalid student list.");
   return response({ students: rows.map(({ data }) => data) });
 }
@@ -78,7 +78,7 @@ export async function updateStudentSelections(request: Request, code: string) {
     Object.entries(input.selections).some(([id, value]) => existing.selections?.[id] !== value);
   const { url, key } = config();
   const query = new URLSearchParams({ code: `eq.${code}`, select: "data" });
-  const updated = await supabaseJson(url, key, `/rest/v1/students?${query}`, {
+  const updated = await supabaseJson(url, key, `rest/v1/students?${query}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json", Prefer: "return=representation" },
     body: JSON.stringify({

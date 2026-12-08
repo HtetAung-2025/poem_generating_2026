@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import type { Book, Story } from "@/lib/visit-types";
-import { visitorKey } from "./experience-parts";
+import { visitorKey } from "./visitor-utils";
 import { Modal, readCode } from "./scanning";
 
 const samples = [

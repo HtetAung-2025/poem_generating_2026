@@ -132,7 +132,7 @@ export function readCode(text: string, kind: "student" | "session") {
     } catch { return ""; }
   }
   value = value.toUpperCase().replace(/[-\s]/g, "");
-  return (kind === "student" ? /^K\d{2}$/ : /^[A-HJ-NP-Z2-9]{10}$/).test(value) ? value : "";
+  return (kind === "student" ? /^K\d{2}$/ : /^[A-Z0-9]{10,12}$/).test(value) ? value : "";
 }
 
-export const displayCode = (code: string) => code.length === 10 ? `${code.slice(0, 5)}-${code.slice(5)}` : code;
+export const displayCode = (code: string) => code.length === 10 ? `${code.slice(0, 5)}-${code.slice(5)}` : code.length === 12 ? `${code.slice(0, 6)}-${code.slice(6)}` : code;

@@ -7,8 +7,8 @@ import { SupabaseRequestError, encodeStoragePath, supabaseJson } from "./supabas
 import { genres, students, validSelections } from "./story-data.mjs";
 import type { Student, Visit } from "./visit-types";
 
-const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const CODE = /^[A-HJ-NP-Z2-9]{10}$/;
+const CODE_ALPHABET = "ABCDEFGHJKLMNOPQRSTUVWXYZ23456789";
+const CODE = /^[A-Z0-9]{10,12}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const POEM_LEASE_MS = 180_000;
 
@@ -75,7 +75,7 @@ function supabase() {
 
 async function supabaseRows<T>(table: string, query: URLSearchParams) {
   const { url, key } = supabase();
-  const rows = await supabaseJson(url, key, `/rest/v1/${table}?${query}`) as T[];
+  const rows = await supabaseJson(url, key, `rest/v1/${table}?${query}`) as T[];
   if (!Array.isArray(rows)) throw new Error(`Supabase returned an invalid ${table} response.`);
   return rows;
 }
@@ -86,7 +86,7 @@ async function supabaseUpdate(table: string, filters: Record<string, string | nu
   for (const [column, value] of Object.entries(filters)) {
     query.set(column, value === null ? "is.null" : `eq.${value}`);
   }
-  const rows = await supabaseJson(url, key, `/rest/v1/${table}?${query}`, {
+  const rows = await supabaseJson(url, key, `rest/v1/${table}?${query}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json", Prefer: "return=representation" },
     body: JSON.stringify(values)
@@ -108,19 +108,20 @@ const unknownVisit = () => problem("この受付コードの物語が見つか�
 
 async function lookup(code: string) {
   if (!CODE.test(code)) return null;
+  code = code.toUpperCase();
   const config = getSupabaseConfig();
   let visit: VisitRow | null;
   let poem: PoemRow | null;
   if (config) {
     const query = new URLSearchParams({ select: "*", code: `eq.${code}`, limit: "1" });
-    const rows = await supabaseRows<VisitRow>("ID", query);
+    const rows = await supabaseRows<VisitRow>("visitor_ID", query);
     visit = rows[0] ?? null;
     if (!visit) return null;
     poem = (await supabaseRows<PoemRow>("generated-poems", new URLSearchParams({
       select: "*", visit_id: `eq.${visit.id}`, limit: "1"
     })))[0] ?? null;
   } else {
-    visit = await db().prepare('SELECT * FROM "ID" WHERE code = ?').bind(code).first<VisitRow>();
+    visit = await db().prepare('SELECT * FROM "visitor_ID" WHERE code = ?').bind(code).first<VisitRow>();
     if (!visit) return null;
     poem = await db().prepare('SELECT * FROM "generated-poems" WHERE visit_id = ?').bind(visit.id).first<PoemRow>();
   }
@@ -197,14 +198,14 @@ async function ensureVisitorField(row: VisitRow, field: "hanakotaba" | "flowers"
   if (getSupabaseConfig()) {
     const { url, key } = supabase();
     const query = new URLSearchParams({ select: field, id: `eq.${row.id}`, [field]: "is.null" });
-    const result = await supabaseJson(url, key, `/rest/v1/ID?${query}`, {
+    const result = await supabaseJson(url, key, `rest/v1/visitor_ID?${query}`, {
       method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=representation" },
       body: JSON.stringify({ [field]: value })
     }) as Record<typeof field, string>[];
     if (!Array.isArray(result)) throw new Error("Supabase returned an invalid visitor update.");
     if (result[0]) return result[0][field];
   } else {
-    const result = await db().prepare(`UPDATE "ID" SET ${field} = ? WHERE id = ? AND ${field} IS NULL`)
+    const result = await db().prepare(`UPDATE "visitor_ID" SET ${field} = ? WHERE id = ? AND ${field} IS NULL`)
       .bind(value, row.id).run();
     if (result.meta.changes) return value;
   }
@@ -251,7 +252,7 @@ export async function createVisit(request: Request) {
       const query = new URLSearchParams({ on_conflict: "creation_key" });
       let created: VisitRow[] = [];
       try {
-        created = await supabaseJson(config.url, config.key, `/rest/v1/ID?${query}`, {
+        created = await supabaseJson(config.url, config.key, `rest/v1/visitor_ID?${query}`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" },
           body: JSON.stringify(values)
@@ -261,7 +262,7 @@ export async function createVisit(request: Request) {
         throw error;
       }
       if (!Array.isArray(created)) throw new Error("Supabase returned an invalid visit creation response.");
-      const row = created[0] ?? (await supabaseRows<VisitRow>("ID",
+      const row = created[0] ?? (await supabaseRows<VisitRow>("visitor_ID",
         new URLSearchParams({ select: "*", creation_key: `eq.${input.requestKey}`, limit: "1" })))[0];
       if (row) return presentCreatedVisit(row);
     }
@@ -269,12 +270,12 @@ export async function createVisit(request: Request) {
   }
   for (let attempt = 0; attempt < 4; attempt++) {
     await db().prepare(`
-      INSERT OR IGNORE INTO "ID"
+      INSERT OR IGNORE INTO "visitor_ID"
         (id, code, creation_key, selections, visitor_name)
       VALUES (?, ?, ?, ?, ?)
     `).bind(crypto.randomUUID(), makeCode(), input.requestKey,
       JSON.stringify(input.selections), name).run();
-    const row = await db().prepare('SELECT * FROM "ID" WHERE creation_key = ?')
+    const row = await db().prepare('SELECT * FROM "visitor_ID" WHERE creation_key = ?')
       .bind(input.requestKey).first<VisitRow>();
     if (row) return presentCreatedVisit(row);
   }
@@ -282,8 +283,13 @@ export async function createVisit(request: Request) {
 }
 
 export async function readVisit(code: string) {
-  const row = await lookup(code);
-  return row ? json({ visit: present(row) }) : unknownVisit();
+  try {
+    const row = await lookup(code);
+    return row ? json({ visit: present(row) }) : unknownVisit();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return problem(`この受付コードを確認できません: ${message}`, 503);
+  }
 }
 
 export async function readBoothVisitor(request: Request) {
@@ -356,7 +362,7 @@ async function ensureStudentField(work: Pick<PoemWork, "studentCode" | "studentS
     row = (await supabaseRows<StudentPhraseRow>("students", query))[0] ?? null;
     if (!row && work.temporary) {
       if (!selected) throw new Error("Temporary student is not registered.");
-      await supabaseJson(config.url, config.key, "/rest/v1/students?on_conflict=code", {
+      await supabaseJson(config.url, config.key, "rest/v1/students?on_conflict=code", {
         method: "POST",
         headers: { "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=minimal" },
         body: JSON.stringify({ code: selected.code, booth: selected.booth, data: temporaryStudent(selected) })
@@ -390,7 +396,7 @@ async function ensureStudentField(work: Pick<PoemWork, "studentCode" | "studentS
     const query = new URLSearchParams({
       select: field, code: `eq.${row.code}`, data: `eq.${JSON.stringify(row.data)}`, [field]: "is.null"
     });
-    const result = await supabaseJson(config.url, config.key, `/rest/v1/students?${query}`, {
+    const result = await supabaseJson(config.url, config.key, `rest/v1/students?${query}`, {
       method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=representation" },
       body: JSON.stringify({ [field]: value })
     }) as Record<typeof field, string>[];
@@ -427,7 +433,7 @@ async function writePoemWork(row: VisitRow, work: PoemWork) {
   if (getSupabaseConfig()) {
     if (!row.poem_exists) {
       const { url, key } = supabase();
-      const result = await supabaseJson(url, key, "/rest/v1/generated-poems?on_conflict=visit_id", {
+      const result = await supabaseJson(url, key, "rest/v1/generated-poems?on_conflict=visit_id", {
         method: "POST",
         headers: { "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" },
         body: JSON.stringify({ visit_id: row.id, revision: 1, poem_work: value })
@@ -568,7 +574,7 @@ export async function readPoemGallery() {
     const pageSize = 500;
     for (let offset = 0; ; offset += pageSize) {
       const page = await supabaseRows<PoemRow & { visitor: { visitor_name: string; created_at: string } }>("generated-poems", new URLSearchParams({
-        select: "visit_id,poem_work,legacy_poem,visitor:ID!inner(visitor_name,created_at)",
+        select: "visit_id,poem_work,legacy_poem,visitor:visitor_ID!inner(visitor_name,created_at)",
         order: "visit_id.asc", limit: String(pageSize), offset: String(offset)
       }));
       rows.push(...page.map((poem) => ({ id: poem.visit_id, visitor_name: poem.visitor.visitor_name,
@@ -577,7 +583,7 @@ export async function readPoemGallery() {
     }
   } else {
     rows = (await db().prepare(`SELECT visitor.id, visitor.visitor_name, poem.poem_work, poem.legacy_poem
-      FROM "generated-poems" AS poem JOIN "ID" AS visitor ON visitor.id = poem.visit_id`).all<GalleryRow>()).results;
+      FROM "generated-poems" AS poem JOIN "visitor_ID" AS visitor ON visitor.id = poem.visit_id`).all<GalleryRow>()).results;
   }
   const poems: { id: string; author: string; title: string | null; text: string; completedAt: number }[] = [];
   for (const row of rows) {
