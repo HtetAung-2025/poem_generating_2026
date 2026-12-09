@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { categories } from "@/lib/story-data.mjs";
-import { studentCategories } from "@/lib/student-profiles.mjs";
+import { studentCategories, studentChoiceLabel, validStoredStudentSelections } from "@/lib/student-profiles.mjs";
 import type { Visit } from "@/lib/visit-types";
 import { CameraScanner, displayCode, parseSessionCode, QrCode, readCode } from "./scanning";
 import { FlowerArtwork, IdFigure } from "./visual";
@@ -38,7 +38,7 @@ const isServer = () => false;
 const motionQuery = "(prefers-reduced-motion: reduce)";
 const receptionHref = "/?view=visitor";
 const studentChoice = (categoryId: string, value: string) =>
-  studentCategories.find(({ id }) => id === categoryId)?.choices.find(([key]) => key === value)?.[1] ?? "";
+  studentChoiceLabel(categoryId, value);
 const subscribeMotion = (onChange: () => void) => {
   const media = window.matchMedia(motionQuery);
   media.addEventListener("change", onChange);
@@ -451,8 +451,15 @@ type ExternalVisitorProfile = {
 type PoemStage = "opening" | "scan" | "create-id" | "id-pass" | "external-id" | "explanation" | "students" | "memory" | "loading" | "result";
 function PoemFlower({ picks, student = false }: { picks: Record<string, string>; student?: boolean }) {
   const options = student ? studentCategories : categories;
-  const valid = options.every(({ id, choices }) => choices.some(([key]) => key === picks[id]));
+  const valid = student
+    ? validStoredStudentSelections(picks)
+    : options.every(({ id, choices }) => choices.some(([key]) => key === picks[id]));
   return valid ? <FlowerArtwork/> : <IdFigure picks={picks} student={student}/>;
+}
+
+function OfficialVisitorFlower({ visitorCode, alt = "Visitor flower" }: { visitorCode: string; alt?: string }) {
+  const flowerUrl = `https://visitor-id-system-zeta.vercel.app/api/flower/${encodeURIComponent(visitorCode)}`;
+  return <img className="official-visitor-flower" src={flowerUrl} alt={alt}/>;
 }
 
 function profileInformationRows(value: unknown): Array<[string, string]> {
@@ -472,20 +479,33 @@ function profileInformationRows(value: unknown): Array<[string, string]> {
   return rows;
 }
 
+function splitHanakotaba(value: string | null) {
+  const text = value?.trim() ?? "";
+  const withoutLabel = text.replace(/^\s*(?:\[花言葉\]|【花言葉】)\s*/u, "");
+  const personMarker = /\s*(?:\[この花が表す人\]|【この花が表す人】)\s*/u;
+  const match = personMarker.exec(withoutLabel);
+  if (!match || match.index === undefined) return { title: withoutLabel, description: "" };
+  return {
+    title: withoutLabel.slice(0, match.index).trim(),
+    description: withoutLabel.slice(match.index + match[0].length).trim()
+  };
+}
+
 function ExternalVisitorResult({ visitor, onReset, onNext, busy }: {
   visitor: ExternalVisitorProfile; onReset: () => void; onNext: () => void; busy: boolean;
 }) {
-  const flowerUrl = `https://visitor-id-system-zeta.vercel.app/api/flower/${encodeURIComponent(visitor.code)}`;
+  const meaning = splitHanakotaba(visitor.hanakotaba);
   return <section className="poem-id-result">
     <h1 className="poem-id-heading">{visitor.visitorName}さんのID</h1>
     <div className="poem-id-layout">
       <div className="poem-id-result-flower">
-        <div className="poem-id-flower"><img src={flowerUrl} alt="Visitor flower"/></div>
+        <div className="poem-id-flower"><OfficialVisitorFlower visitorCode={visitor.code}/></div>
         {visitor.flowers && <p className="poem-id-flower-name">{visitor.flowers}</p>}
       </div>
       <div className="poem-id-result-content">
         <p className="poem-id-label">花言葉</p>
-        <h2 className="poem-id-hanakotaba">{visitor.hanakotaba || "—"}</h2>
+        <h2 className="poem-id-hanakotaba">{meaning.title || "—"}</h2>
+        {meaning.description && <p className="poem-id-description">{meaning.description}</p>}
         <div className="poem-id-traits">
           {categories.map(({ id, label, choices }) => {
             const value = choices.find(([key]) => key === visitor.selections[id])?.[1] ?? visitor.selections[id];
@@ -531,11 +551,13 @@ export function StudentCandidate({ item, selected, onSelect }: {
   </label>;
 }
 
-function PoemPerson({ name, picks, description, student = false }: {
-  name: string; picks: Record<string, string>; description: string; student?: boolean;
+function PoemPerson({ name, picks, description, student = false, visitorCode }: {
+  name: string; picks: Record<string, string>; description: string; student?: boolean; visitorCode?: string;
 }) {
   return <div className="poem-person">
-    <div className="poem-person-flower"><PoemFlower picks={picks} student={student}/></div>
+    <div className="poem-person-flower">{visitorCode
+      ? <OfficialVisitorFlower visitorCode={visitorCode} alt={`${name} flower`}/>
+      : <PoemFlower picks={picks} student={student}/>}</div>
     <div className="poem-person-meta"><p>{description}</p><strong>{name}</strong></div>
   </div>;
 }
@@ -560,6 +582,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   const initialRead = useRef(false);
   const mounted = useSyncExternalStore(subscribe, isClient, isServer);
   const base = visit ? `/api/visits/${visit.code}/poem` : "";
+  const visitorMeaning = splitHanakotaba(visit?.hanakotaba ?? null);
   const candidate = candidates.find(({ studentCode }) => studentCode === selected);
   const student = poem?.status === "generating" ? {
     name: poem.studentName, picks: poem.studentSelections,
@@ -573,6 +596,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   const visitorDescription = visit
     ? categories.map(({ id, choices }) => choices.find(([key]) => key === visit.selections[id])?.[1]).filter(Boolean).join("・")
     : "";
+  const visitorSummary = visitorMeaning.description || visitorDescription || visitorMeaning.title;
   const combinedMemory = (() => {
     const place = memoryPlace.trim();
     const action = memoryAction.trim();
@@ -637,6 +661,12 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
     window.history.replaceState(null, "", "/?view=second");
     void load(incomingCode, true);
   }, [incomingCode, load]);
+
+  useEffect(() => {
+    if (stage === "external-id" || stage === "id-pass") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, [stage]);
 
   useEffect(() => {
     if (!base || poem?.status !== "generating") return;
@@ -751,7 +781,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       <div className="poem-step-cards">
         <div className="poem-step-card">
           <h2>1. 学生を選ぶ</h2>
-          <p>あなたと異なる個性を持つ学生を3人ピックアップします。どの学生を選ぶかによって、生まれる文章が変わります。</p>
+          <p>あなたと少し異なる個性を持つ学生を最大3人ピックアップします。どの学生を選ぶかによって、生まれる文章が変わります。</p>
         </div>
         <div className="poem-step-card">
           <h2>2. 思い出を入力する</h2>
@@ -790,11 +820,12 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       <h1 className="poem-id-heading">{visit.name}さんのID</h1>
       <div className="poem-id-layout">
         <div className="poem-id-result-flower">
-          <div className="poem-id-flower"><PoemFlower picks={visit.selections}/></div>
+          <div className="poem-id-flower"><OfficialVisitorFlower visitorCode={visit.code} alt={`${visit.name} flower`}/></div>
         </div>
         <div className="poem-id-result-content">
           <p className="poem-id-label">花言葉</p>
-          <h2 className="poem-id-hanakotaba">{visit.hanakotaba || "選定中..."}</h2>
+          <h2 className="poem-id-hanakotaba">{visitorMeaning.title || "選定中..."}</h2>
+          {visitorMeaning.description && <p className="poem-id-description">{visitorMeaning.description}</p>}
           <div className="poem-id-traits">
             {categories.map(({ id, label, choices }) => {
               const value = choices.find(([key]) => key === visit.selections[id])?.[1] ?? "—";
@@ -821,7 +852,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
     </section>}
     {stage === "students" && visit && <section className="poem-students">
       <h1>STUDENT SELECT</h1>
-      <p>{visit.name}さんと異なる個性を持つ、3人の学生が集まりました。</p>
+      <p>{visit.name}さんと少し異なる個性を持つ、{candidates.length}人の学生が集まりました。</p>
       <div className="poem-candidates">{candidates.map((item) => <StudentCandidate key={item.studentCode}
         item={item} selected={selected === item.studentCode} onSelect={() => setSelected(item.studentCode)}/>)}</div>
       <button className="poem-pill-button" type="button" disabled={!selected} onClick={() => { setError(""); setStage("memory"); }}>
@@ -856,9 +887,9 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
       <p>それぞれの個性に思い出を加えて、文章をつくっています。</p>
       <div className="poem-pair">
         <div>
-          <div className="poem-large-flower"><PoemFlower picks={visit.selections}/></div>
+          <div className="poem-large-flower"><OfficialVisitorFlower visitorCode={visit.code} alt={`${visit.name} flower`}/></div>
           <strong>{visit.name} <span>さん</span></strong>
-          <p>{visit.hanakotaba || visitorDescription}</p>
+          <p>{visitorSummary}</p>
         </div>
         <span aria-hidden="true">×</span>
         {student && <div>
@@ -870,7 +901,8 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
     </section>}
     {stage === "result" && visit && poem?.status === "ready" && poem.text && <section className="poem-result" key={replayKey}>
       <div className="poem-result-people">
-        <PoemPerson name={`${visit.name}さん`} picks={visit.selections} description={visit.hanakotaba || visitorDescription}/>
+        <PoemPerson name={`${visit.name}さん`} picks={visit.selections} description={visitorSummary}
+          visitorCode={visit.code}/>
         <span aria-hidden="true">×</span>
         <PoemPerson name={poem.studentName} picks={poem.studentSelections}
           description={candidate?.hanakotaba || `${studentChoice("action", poem.studentSelections.action)}・${studentChoice("quality", poem.studentSelections.quality)}`} student/>

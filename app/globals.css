@@ -2015,6 +2015,13 @@ button.book-spine-face:focus-visible { outline-offset: -4px; }
   object-fit: contain;
 }
 
+.official-visitor-flower {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 .poem-id-flower-name {
   margin-top: 8px;
   font-weight: 700;
@@ -2336,6 +2343,7 @@ button.book-spine-face:focus-visible { outline-offset: -4px; }
   width: 100%;
   height: 100%;
 }
+.poem-large-flower > .official-visitor-flower { object-fit: contain; }
 
 .poem-pair strong {
   font-size: 1.5rem;
@@ -2401,6 +2409,7 @@ button.book-spine-face:focus-visible { outline-offset: -4px; }
   width: 100%;
   height: 100%;
 }
+.poem-person-flower > .official-visitor-flower { object-fit: contain; }
 
 .poem-person-meta p {
   font-size: 0.85rem;
@@ -2475,6 +2484,11 @@ button.book-spine-face:focus-visible { outline-offset: -4px; }
   margin: 20px auto 0;
 }
 
+.poem-result-body {
+  justify-content: center;
+  align-items: center;
+}
+
 @media (max-width: 760px) {
   .poem-step-cards,
   .poem-candidates,
@@ -2507,6 +2521,99 @@ button.book-spine-face:focus-visible { outline-offset: -4px; }
   }
 
   .poem-result-body {
-    justify-content: flex-start;
+    justify-content: center;
+  }
+}
+
+/* Match the visitor flower card to the full-width reference result page. */
+.poem-experience[data-stage="external-id"],
+.poem-experience[data-stage="id-pass"] {
+  box-sizing: border-box;
+  width: min(100%, 1720px);
+  max-width: none;
+  padding: 0 clamp(22px, 3.5vw, 60px) 42px;
+}
+
+.poem-experience[data-stage="external-id"] > .poem-id-result,
+.poem-experience[data-stage="id-pass"] > .poem-id-result {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  min-height: calc(100svh - 110px);
+  padding: 18px 0 26px;
+  gap: clamp(24px, 4vh, 48px);
+}
+
+.poem-experience[data-stage="external-id"] .poem-id-layout,
+.poem-experience[data-stage="id-pass"] .poem-id-layout {
+  grid-template-columns: minmax(390px, 0.95fr) minmax(540px, 1.05fr);
+  align-items: center;
+  gap: clamp(48px, 6vw, 104px);
+}
+
+.poem-experience[data-stage="external-id"] .poem-id-flower,
+.poem-experience[data-stage="id-pass"] .poem-id-flower {
+  width: min(100%, 600px);
+  height: min(70svh, 740px);
+}
+
+.poem-experience[data-stage="external-id"] .poem-id-label,
+.poem-experience[data-stage="id-pass"] .poem-id-label {
+  font-size: clamp(1.2rem, 1.8vw, 1.7rem);
+  margin-bottom: 12px;
+}
+
+.poem-experience[data-stage="external-id"] .poem-id-hanakotaba,
+.poem-experience[data-stage="id-pass"] .poem-id-hanakotaba {
+  font-size: clamp(2rem, 3.7vw, 3.65rem);
+  line-height: 1.38;
+  margin: 0 0 28px;
+}
+
+.poem-id-description {
+  margin: 0 0 clamp(38px, 10vh, 112px);
+  font-size: clamp(1.3rem, 2.15vw, 2.2rem);
+  font-weight: 700;
+  line-height: 1.85;
+}
+
+.poem-experience[data-stage="external-id"] .poem-id-traits,
+.poem-experience[data-stage="id-pass"] .poem-id-traits {
+  gap: clamp(20px, 3.6vh, 38px);
+}
+
+.poem-experience[data-stage="external-id"] .poem-id-trait,
+.poem-experience[data-stage="id-pass"] .poem-id-trait {
+  gap: clamp(10px, 1.4vw, 22px);
+  font-size: clamp(1.1rem, 1.55vw, 1.6rem);
+}
+
+@media (max-width: 760px) {
+  .poem-experience[data-stage="external-id"],
+  .poem-experience[data-stage="id-pass"] {
+    width: 100%;
+    padding: 0 16px 28px;
+  }
+
+  .poem-experience[data-stage="external-id"] > .poem-id-result,
+  .poem-experience[data-stage="id-pass"] > .poem-id-result {
+    min-height: 0;
+    padding: 24px 0 30px;
+  }
+
+  .poem-experience[data-stage="external-id"] .poem-id-layout,
+  .poem-experience[data-stage="id-pass"] .poem-id-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+
+  .poem-experience[data-stage="external-id"] .poem-id-flower,
+  .poem-experience[data-stage="id-pass"] .poem-id-flower {
+    width: min(100%, 420px);
+    height: min(54svh, 460px);
+  }
+
+  .poem-id-description {
+    margin-bottom: 38px;
   }
 }

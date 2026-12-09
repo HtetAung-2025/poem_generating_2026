@@ -320,9 +320,9 @@ export async function readBoothVisitor(request: Request) {
 
 async function chapterStudents(includeTemporary = false) {
   if (!getSupabaseConfig()) return students.map(temporaryStudent);
-  const values = await supabaseRows<{ data: Student }>("students",
-    new URLSearchParams({ select: "data", order: "code.asc" }));
-  const registered = values.map(({ data }) => data);
+  const values = await supabaseRows<{ code: string; booth: string; data: Student }>("students",
+    new URLSearchParams({ select: "code,booth,data", order: "code.asc" }));
+  const registered = values.map(({ code, booth, data }) => ({ ...data, code, booth }));
   if (!includeTemporary) return registered;
   const byCode = new Map(registered.map((student) => [student.code, student]));
   for (const student of students) {
@@ -334,8 +334,7 @@ async function chapterStudents(includeTemporary = false) {
 async function recommendedStudents(row: VisitRow, code: string, includeTemporary: boolean) {
   const candidates = secondChapterCandidates(parseJson<Record<string, string>>(row.selections), await chapterStudents(includeTemporary), includeTemporary,
     recommendationRandom(`${code}:second`));
-  if (candidates.length < 3) return null;
-  return candidates;
+  return candidates.length ? candidates : null;
 }
 
 type StudentPhraseRow = { code: string; data: Student; hanakotaba: string | null; flowers: string | null };
@@ -473,8 +472,14 @@ export async function readPoemExperience(request: Request, code: string) {
   if (!row) return unknownVisit();
   const params = new URL(request.url).searchParams;
   if (params.get("recommend") === "1") {
-    const candidates = await recommendedStudents(row, code, params.get("demo") === "1");
-    if (!candidates) return problem("思考・行動パターンと持ち味が異なる学生が3人未満です。デモモードを使うか、スタッフに学生情報の登録を依頼してください。", 409);
+    const demo = params.get("demo") === "1";
+    if (!getSupabaseConfig() && !demo) {
+      return problem("学生データベースに接続できません。Vercelの環境変数 SUPABASE_URL と SUPABASE_SECRET_KEY を設定して再デプロイしてください。", 503);
+    }
+    const candidates = await recommendedStudents(row, code, demo);
+    if (!candidates) {
+      return problem("学生一覧を読み込みましたが、有効なプロフィールがありません。public.students の data に selections（motivation、interest、action、quality）が保存されているか確認してください。", 409);
+    }
     try {
       return json({ candidates: await Promise.all(candidates.map(async ({ studentCode, studentName, selections, temporary, reason, profileIntroduction }) => {
         const saved = await savedStudentHanakotaba(studentCode, selections);
@@ -518,8 +523,13 @@ export async function createPoemExperience(request: Request, code: string) {
       }
     }
     if (!env.GEMINI_API_KEY?.trim()) return problem("Gemini APIキーが設定されていません。管理者にお問い合わせください。", 503);
+    if (!getSupabaseConfig() && input.demo !== true) {
+      return problem("学生データベースに接続できません。Vercelの環境変数 SUPABASE_URL と SUPABASE_SECRET_KEY を設定して再デプロイしてください。", 503);
+    }
     const candidates = await recommendedStudents(row, code, input.demo === true);
-    if (!candidates) return problem("思考・行動パターンと持ち味が異なる学生が3人未満です。デモモードを使うか、スタッフに学生情報の登録を依頼してください。", 409);
+    if (!candidates) {
+      return problem("学生一覧を読み込みましたが、有効なプロフィールがありません。public.students の data に selections（motivation、interest、action、quality）が保存されているか確認してください。", 409);
+    }
     const student = candidates.find((candidate) => candidate.studentCode === input.studentCode);
     if (!student) return problem("学生の推薦が更新されました。もう一度選んでください。", 409);
     const work: PoemWork = {
