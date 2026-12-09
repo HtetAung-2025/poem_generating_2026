@@ -444,10 +444,12 @@ type ExternalVisitorProfile = {
   code: string;
   visitorName: string;
   hanakotaba: string | null;
+  flowers: string | null;
   selections: Record<string, string>;
   profileInformation: unknown;
 };
 type PoemStage = "opening" | "scan" | "create-id" | "id-pass" | "external-id" | "explanation" | "students" | "memory" | "loading" | "result";
+const visitorFlowerColor = "#E8836B";
 function PoemFlower({ picks, student = false }: { picks: Record<string, string>; student?: boolean }) {
   const options = student ? studentCategories : categories;
   const valid = options.every(({ id, choices }) => choices.some(([key]) => key === picks[id]));
@@ -476,7 +478,8 @@ function ExternalVisitorResult({ visitor, onReset }: { visitor: ExternalVisitorP
     <h1 className="poem-id-heading">{visitor.visitorName}さんのID</h1>
     <div className="poem-id-layout">
       <div className="poem-id-result-flower">
-        <div className="poem-id-flower"><IdFigure picks={visitor.selections}/></div>
+        <div className="poem-id-flower"><FlowerArtwork color={visitorFlowerColor}/></div>
+        {visitor.flowers && <p className="poem-id-flower-name">{visitor.flowers}</p>}
       </div>
       <div className="poem-id-result-content">
         <p className="poem-id-label">花言葉</p>

@@ -82,9 +82,10 @@ export async function GET(_request: Request, { params }: Context) {
   }
 
   const hanakotaba = typeof record.hanakotaba === "string" ? record.hanakotaba : null;
+  const flowers = typeof record.flowers === "string" ? record.flowers : null;
   const profileInformation = record.profileInformation ?? record.profile_information ?? record.profile ?? null;
 
   return Response.json({
-    visitor: { code, visitorName: visitorName.trim(), hanakotaba, selections, profileInformation }
+    visitor: { code, visitorName: visitorName.trim(), hanakotaba, flowers, selections, profileInformation }
   }, { headers: { "Cache-Control": "no-store" } });
 }
