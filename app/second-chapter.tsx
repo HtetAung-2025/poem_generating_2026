@@ -5,7 +5,7 @@ import { createPortal, flushSync } from "react-dom";
 import { categories } from "@/lib/story-data.mjs";
 import { studentCategories } from "@/lib/student-profiles.mjs";
 import type { Visit } from "@/lib/visit-types";
-import { CameraScanner, displayCode, QrCode, readCode } from "./scanning";
+import { CameraScanner, displayCode, parseSessionCode, QrCode, readCode } from "./scanning";
 import { FlowerArtwork, IdFigure } from "./visual";
 import { Bookshelf } from "./bookshelf";
 import { VisitPass } from "./exhibition-components";
@@ -440,11 +440,74 @@ type PoemWork = {
   studentCode: string; studentName: string; studentBooth: string; temporary: boolean;
   studentSelections: Record<string, string>; title?: string; text?: string; message?: string;
 };
-type PoemStage = "opening" | "scan" | "create-id" | "id-pass" | "explanation" | "students" | "memory" | "loading" | "result";
+type ExternalVisitorProfile = {
+  code: string;
+  visitorName: string;
+  hanakotaba: string | null;
+  selections: Record<string, string>;
+  profileInformation: unknown;
+};
+type PoemStage = "opening" | "scan" | "create-id" | "id-pass" | "external-id" | "explanation" | "students" | "memory" | "loading" | "result";
 function PoemFlower({ picks, student = false }: { picks: Record<string, string>; student?: boolean }) {
   const options = student ? studentCategories : categories;
   const valid = options.every(({ id, choices }) => choices.some(([key]) => key === picks[id]));
   return valid ? <FlowerArtwork/> : <IdFigure picks={picks} student={student}/>;
+}
+
+function profileInformationRows(value: unknown): Array<[string, string]> {
+  if (typeof value === "string" && value.trim()) return [["プロフィール", value]];
+  const rows: Array<[string, string]> = [];
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => {
+      if (typeof item === "string" && item.trim()) rows.push([String(index + 1), item]);
+    });
+    return rows;
+  }
+  if (!value || typeof value !== "object") return rows;
+  for (const [label, item] of Object.entries(value)) {
+    if (typeof item === "string" && item.trim()) rows.push([label, item]);
+    else if (typeof item === "number" || typeof item === "boolean") rows.push([label, String(item)]);
+  }
+  return rows;
+}
+
+function ExternalVisitorResult({ visitor, onReset }: { visitor: ExternalVisitorProfile; onReset: () => void }) {
+  return <section className="poem-id-result">
+    <h1 className="poem-id-heading">{visitor.visitorName}さんのID</h1>
+    <div className="poem-id-layout">
+      <div className="poem-id-result-flower">
+        <div className="poem-id-flower"><IdFigure picks={visitor.selections}/></div>
+      </div>
+      <div className="poem-id-result-content">
+        <p className="poem-id-label">花言葉</p>
+        <h2 className="poem-id-hanakotaba">{visitor.hanakotaba || "—"}</h2>
+        <div className="poem-id-traits">
+          {categories.map(({ id, label, choices }) => {
+            const value = choices.find(([key]) => key === visitor.selections[id])?.[1] ?? visitor.selections[id];
+            return <div className="poem-id-trait" key={id}>
+              <span className="poem-id-trait-label">{label}</span>
+              <span className="poem-id-trait-line" aria-hidden="true"/>
+              <span className="poem-id-trait-value">{value}</span>
+            </div>;
+          })}
+          {profileInformationRows(visitor.profileInformation).map(([label, value]) =>
+            <div className="poem-id-trait" key={label}>
+              <span className="poem-id-trait-label">{label}</span>
+              <span className="poem-id-trait-line" aria-hidden="true"/>
+              <span className="poem-id-trait-value">{value}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+    <div className="poem-id-footer">
+      <div className="poem-id-footer-left">
+        <p className="poem-id-label">Visitor ID</p>
+        <strong>{visitor.code}</strong>
+        <button className="text-button" type="button" onClick={onReset}>別のIDを読み取る</button>
+      </div>
+    </div>
+  </section>;
 }
 
 export function StudentCandidate({ item, selected, onSelect }: {
@@ -473,6 +536,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   const [input, setInput] = useState(incomingCode ? displayCode(incomingCode) : "");
   const [camera, setCamera] = useState(false);
   const [visit, setVisit] = useState<Visit | null>(null);
+  const [externalVisitor, setExternalVisitor] = useState<ExternalVisitorProfile | null>(null);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [selected, setSelected] = useState("");
   const [demo, setDemo] = useState(false);
@@ -510,13 +574,30 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   })();
 
   const load = useCallback(async (text: string, showOpening = false) => {
-    const code = readCode(text, "session");
+    const parsed = parseSessionCode(text);
     setCamera(false);
     setError("");
-    if (!code) { setError("受付コードを確認してください。"); setBusy(false); return; }
+    if (!parsed) { setError("受付コードを確認してください。"); setBusy(false); return; }
+    const { code } = parsed;
     setBusy(true);
+
+    async function loadExternalVisitor() {
+      const data = await chapterRequest<{ visitor: ExternalVisitorProfile }>(`/api/external-visitors/${encodeURIComponent(code)}`);
+      setExternalVisitor(data.visitor);
+      setVisit(null);
+      setPoem(null);
+      setCandidates([]);
+      setInput(displayCode(code));
+      setStage("external-id");
+    }
+
     try {
+      if (parsed.visitorApp) {
+        await loadExternalVisitor();
+        return;
+      }
       const data = await chapterRequest<{ visit: Visit; poem: PoemWork | null }>(`/api/visits/${code}/poem`);
+      setExternalVisitor(null);
       setVisit(data.visit);
       setPoem(data.poem);
       setInput(displayCode(code));
@@ -527,8 +608,17 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
         setStage(showOpening && !data.poem ? "opening" : "id-pass");
       }
     } catch (cause) {
-      setStage("scan");
-      setError(cause instanceof Error ? cause.message : "IDを読み取れませんでした。");
+      if (cause instanceof ChapterRequestError && cause.status === 404 && !parsed.visitorApp) {
+        try {
+          await loadExternalVisitor();
+        } catch (externalCause) {
+          setStage("scan");
+          setError(externalCause instanceof Error ? externalCause.message : "IDを読み取れませんでした。");
+        }
+      } else {
+        setStage("scan");
+        setError(cause instanceof Error ? cause.message : "IDを読み取れませんでした。");
+      }
     } finally { setBusy(false); }
   }, []);
 
@@ -590,7 +680,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
   }
 
   function reset() {
-    setVisit(null); setInput(""); setCandidates([]); setSelected(""); setPoem(null);
+    setVisit(null); setExternalVisitor(null); setInput(""); setCandidates([]); setSelected(""); setPoem(null);
     setMemoryPlace(""); setMemoryAction(""); setDemo(false); setError(""); setCopied(false); setShowReceipt(false); setReplayKey(0); setStage("scan");
   }
 
@@ -657,6 +747,7 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
         <a className="text-button" href="/?view=poem-gallery">ギャラリーを見る</a>
       </div>
     </section>}
+    {stage === "external-id" && externalVisitor && <ExternalVisitorResult visitor={externalVisitor} onReset={reset}/>}
     {stage === "id-pass" && visit && <section className="poem-id-result">
       <h1 className="poem-id-heading">{visit.name}さんのID</h1>
       <div className="poem-id-layout">

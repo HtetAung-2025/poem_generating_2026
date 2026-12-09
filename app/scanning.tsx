@@ -5,6 +5,38 @@ import type { ReactNode } from "react";
 import { Icon } from "./visual";
 import { visitorQrCode } from "@/lib/visitor-qr.mjs";
 
+const visitorIdOrigin = "https://visitor-id-system-zeta.vercel.app";
+const visitorCodePattern = /^[A-Za-z0-9]{1,64}$/;
+
+export function parseSessionCode(text: string): { code: string; visitorApp: boolean } | null {
+  let value = text.trim();
+  if (value.startsWith("{")) {
+    value = visitorQrCode(value);
+    if (!value) return null;
+  }
+
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const url = new URL(value);
+      const isVisitorApp = url.origin === visitorIdOrigin;
+      if (isVisitorApp) {
+        const pathCode = url.pathname.match(/^\/id\/([A-Za-z0-9]{1,64})\/?$/)?.[1];
+        const queryCode = url.searchParams.get("code") || "";
+        const code = pathCode || queryCode;
+        return visitorCodePattern.test(code) ? { code, visitorApp: true } : null;
+      }
+      if (url.origin !== window.location.origin) return null;
+      const code = url.searchParams.get("code") || url.pathname.match(/^\/id\/([A-Za-z0-9]{1,64})\/?$/)?.[1] || "";
+      return visitorCodePattern.test(code) ? { code: code.toUpperCase(), visitorApp: false } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  const code = value.toUpperCase().replace(/[-\s]/g, "");
+  return visitorCodePattern.test(code) ? { code, visitorApp: false } : null;
+}
+
 export function Modal({ title, onClose, children, wide = false }: {
   title: string; onClose: () => void; children: ReactNode; wide?: boolean;
 }) {
@@ -122,17 +154,17 @@ export function CameraScanner({ onRead, onClose }: { onRead: (text: string) => v
 }
 
 export function readCode(text: string, kind: "student" | "session") {
+  if (kind === "session") return parseSessionCode(text)?.code ?? "";
   let value = text.trim();
-  if (kind === "session" && value.startsWith("{")) value = visitorQrCode(value);
   if (/^https?:\/\//i.test(value)) {
     try {
       const url = new URL(value);
       if (url.origin !== window.location.origin) return "";
-      value = url.searchParams.get(kind === "student" ? "student" : "code") || "";
+      value = url.searchParams.get("student") || "";
     } catch { return ""; }
   }
   value = value.toUpperCase().replace(/[-\s]/g, "");
-  return (kind === "student" ? /^K\d{2}$/ : /^[A-Z0-9]{10,12}$/).test(value) ? value : "";
+  return /^K\d{2}$/.test(value) ? value : "";
 }
 
 export const displayCode = (code: string) => code.length === 10 ? `${code.slice(0, 5)}-${code.slice(5)}` : code.length === 12 ? `${code.slice(0, 6)}-${code.slice(6)}` : code;
