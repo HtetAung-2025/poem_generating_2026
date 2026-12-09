@@ -2007,9 +2007,12 @@ button.book-spine-face:focus-visible { outline-offset: -4px; }
 }
 
 .poem-id-flower > svg,
+.poem-id-flower > img,
 .poem-id-flower > .id-figure {
+  display: block;
   width: 100%;
   height: 100%;
+  object-fit: contain;
 }
 
 .poem-id-flower-name {

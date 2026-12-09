@@ -8,7 +8,7 @@ import { genres, students, validSelections } from "./story-data.mjs";
 import type { Student, Visit } from "./visit-types";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNOPQRSTUVWXYZ23456789";
-const CODE = /^[A-Z0-9]{10,12}$/;
+const CODE = /^[A-Z0-9]{1,64}$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const POEM_LEASE_MS = 180_000;
 

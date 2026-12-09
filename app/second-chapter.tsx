@@ -449,7 +449,6 @@ type ExternalVisitorProfile = {
   profileInformation: unknown;
 };
 type PoemStage = "opening" | "scan" | "create-id" | "id-pass" | "external-id" | "explanation" | "students" | "memory" | "loading" | "result";
-const visitorFlowerColor = "#E8836B";
 function PoemFlower({ picks, student = false }: { picks: Record<string, string>; student?: boolean }) {
   const options = student ? studentCategories : categories;
   const valid = options.every(({ id, choices }) => choices.some(([key]) => key === picks[id]));
@@ -473,12 +472,15 @@ function profileInformationRows(value: unknown): Array<[string, string]> {
   return rows;
 }
 
-function ExternalVisitorResult({ visitor, onReset }: { visitor: ExternalVisitorProfile; onReset: () => void }) {
+function ExternalVisitorResult({ visitor, onReset, onNext, busy }: {
+  visitor: ExternalVisitorProfile; onReset: () => void; onNext: () => void; busy: boolean;
+}) {
+  const flowerUrl = `https://visitor-id-system-zeta.vercel.app/api/flower/${encodeURIComponent(visitor.code)}`;
   return <section className="poem-id-result">
     <h1 className="poem-id-heading">{visitor.visitorName}さんのID</h1>
     <div className="poem-id-layout">
       <div className="poem-id-result-flower">
-        <div className="poem-id-flower"><FlowerArtwork color={visitorFlowerColor}/></div>
+        <div className="poem-id-flower"><img src={flowerUrl} alt="Visitor flower"/></div>
         {visitor.flowers && <p className="poem-id-flower-name">{visitor.flowers}</p>}
       </div>
       <div className="poem-id-result-content">
@@ -507,8 +509,12 @@ function ExternalVisitorResult({ visitor, onReset }: { visitor: ExternalVisitorP
       <div className="poem-id-footer-left">
         <p className="poem-id-label">Visitor ID</p>
         <strong>{visitor.code}</strong>
-        <button className="text-button" type="button" onClick={onReset}>別のIDを読み取る</button>
+        <button className="text-button" type="button" disabled={busy} onClick={onReset}>別のIDを読み取る</button>
       </div>
+      <button className="poem-circle-next" type="button" disabled={busy} onClick={onNext}>
+        <span>{busy ? "読み込み中…" : "次へ"}</span>
+        <span className="poem-circle-arrow" aria-hidden="true">→</span>
+      </button>
     </div>
   </section>;
 }
@@ -662,6 +668,34 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
     } finally { setBusy(false); }
   }
 
+  async function continueExternalVisitor() {
+    if (!externalVisitor || busy) return;
+    setBusy(true); setError("");
+    try {
+      const data = await chapterRequest<{ visit: Visit; poem: PoemWork | null }>(
+        `/api/visits/${encodeURIComponent(externalVisitor.code)}/poem`
+      );
+      setVisit(data.visit);
+      setPoem(data.poem);
+      if (data.poem?.status === "ready") {
+        setStage("result");
+        return;
+      }
+      if (data.poem?.status === "generating") {
+        setStage("loading");
+        return;
+      }
+      const recommendation = await chapterRequest<{ candidates: Candidate[] }>(
+        `/api/visits/${encodeURIComponent(externalVisitor.code)}/poem?recommend=1${demo ? "&demo=1" : ""}`
+      );
+      setCandidates(recommendation.candidates);
+      setSelected("");
+      setStage("students");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "次の画面を開けませんでした。");
+    } finally { setBusy(false); }
+  }
+
   async function generate() {
     if (!selected || busy) return;
     setBusy(true); setError(""); setCopied(false); setShowReceipt(false); setStage("loading");
@@ -750,7 +784,8 @@ export function SecondChapterBooth({ incomingCode = "" }: { incomingCode?: strin
         <a className="text-button" href="/?view=poem-gallery">ギャラリーを見る</a>
       </div>
     </section>}
-    {stage === "external-id" && externalVisitor && <ExternalVisitorResult visitor={externalVisitor} onReset={reset}/>}
+    {stage === "external-id" && externalVisitor && <ExternalVisitorResult visitor={externalVisitor}
+      onReset={reset} onNext={() => void continueExternalVisitor()} busy={busy}/>}
     {stage === "id-pass" && visit && <section className="poem-id-result">
       <h1 className="poem-id-heading">{visit.name}さんのID</h1>
       <div className="poem-id-layout">
